@@ -10,7 +10,7 @@ import {
 type DocType = "Quotation" | "Advance Payment Invoice" | "Full Payment Invoice" | "Payment Receipt";
 type Status = "Pending" | "Partially Paid" | "Paid" | "Unpaid" | "Overdue";
 type Item = { id: number; name: string; description: string; qty: number; price: number; free?: boolean };
-type DocumentRecord = { id: string; customer: string; type: DocType; total: number; paid: number; status: Status; date: string };
+type DocumentRecord = { id: string; customer: string; type: DocType; total: number; paid: number; status: Status; date: string; snapshot?: any };
 
 const money = (value: number) => new Intl.NumberFormat("en-LK", { maximumFractionDigits: 0 }).format(value || 0);
 const today = new Date().toISOString().slice(0, 10);
@@ -102,10 +102,42 @@ export default function BillingApp() {
 
   const saveDocument = () => {
     const effectiveStatus: Status = paid >= total && total > 0 ? "Paid" : paid > 0 ? "Partially Paid" : status;
-    const record = { id: effectiveNumber, customer, type, total, paid, status: effectiveStatus, date: issueDate };
-    const updated = [record, ...docs];
+    const snapshot = { customer, website, email, phone, type, status: effectiveStatus, issueDate, dueDate, paid, advancePct, notes, items, installationDetails, serialDetails, softwareDetails, warrantyDetails, businessName, businessWebsite, businessPhone, businessEmail, signerName, signerTitle, brandMessage, terms };
+    const record: DocumentRecord = { id: effectiveNumber, customer, type, total, paid, status: effectiveStatus, date: issueDate, snapshot };
+    const updated = [record, ...docs.filter(document => document.id !== effectiveNumber)];
     setDocs(updated); localStorage.setItem("harsh-apex-documents", JSON.stringify(updated));
     notify("Document saved successfully");
+  };
+
+  const editDocument = (document: DocumentRecord) => {
+    const s = document.snapshot || {};
+    setCustomer(s.customer || document.customer);
+    setWebsite(s.website || "");
+    setEmail(s.email || "");
+    setPhone(s.phone || "");
+    setType(s.type || document.type);
+    setStatus(s.status || document.status);
+    setIssueDate(s.issueDate || document.date);
+    setDueDate(s.dueDate || "");
+    setPaid(Number(s.paid ?? document.paid));
+    setAdvancePct(Number(s.advancePct ?? 50));
+    setNotes(s.notes || "Thank you for choosing Harsh Apex Digital Solutions.");
+    setItems(s.items?.length ? s.items : [{ id: Date.now(), name: "Project / Service", description: document.type, qty: 1, price: document.total }]);
+    setInstallationDetails(s.installationDetails || "");
+    setSerialDetails(s.serialDetails || "");
+    setSoftwareDetails(s.softwareDetails || "");
+    setWarrantyDetails(s.warrantyDetails || "");
+    setBusinessName(s.businessName || businessName);
+    setBusinessWebsite(s.businessWebsite || businessWebsite);
+    setBusinessPhone(s.businessPhone || businessPhone);
+    setBusinessEmail(s.businessEmail || businessEmail);
+    setSignerName(s.signerName || signerName);
+    setSignerTitle(s.signerTitle || signerTitle);
+    setBrandMessage(s.brandMessage || brandMessage);
+    setTerms(s.terms || terms);
+    setCustomNumber(document.id);
+    setActive("create");
+    notify("Document loaded for editing");
   };
 
   const downloadPng = async () => {
@@ -147,7 +179,7 @@ export default function BillingApp() {
             <Stat icon={Clock3} label="Outstanding" value={`LKR ${money(docs.reduce((s,d)=>s+Math.max(d.total-d.paid,0),0))}`} hint="Pending collection" tone="amber"/>
             <Stat icon={FileText} label="Documents" value={String(docs.length)} hint="Invoices & quotations" tone="purple"/>
           </div>
-          <div className="grid-two"><div className="panel"><PanelTitle title="Recent documents" sub="Your latest billing activity"/><DocumentTable docs={docs.slice(0,5)}/></div><div className="panel quick"><PanelTitle title="Quick actions" sub="Start your most common tasks"/><button onClick={()=>{setType("Quotation");setActive("create")}}><span><FileText/></span><div><strong>New quotation</strong><small>Prepare a project estimate</small></div></button><button onClick={()=>{setType("Advance Payment Invoice");setActive("create")}}><span><ReceiptText/></span><div><strong>Advance invoice</strong><small>Request an upfront payment</small></div></button><button onClick={()=>setActive("customers")}><span><UserRound/></span><div><strong>Add customer</strong><small>Save new client details</small></div></button></div></div>
+          <div className="grid-two"><div className="panel"><PanelTitle title="Recent documents" sub="Your latest billing activity"/><DocumentTable docs={docs.slice(0,5)} onEdit={editDocument}/></div><div className="panel quick"><PanelTitle title="Quick actions" sub="Start your most common tasks"/><button onClick={()=>{setType("Quotation");setActive("create")}}><span><FileText/></span><div><strong>New quotation</strong><small>Prepare a project estimate</small></div></button><button onClick={()=>{setType("Advance Payment Invoice");setActive("create")}}><span><ReceiptText/></span><div><strong>Advance invoice</strong><small>Request an upfront payment</small></div></button><button onClick={()=>setActive("customers")}><span><UserRound/></span><div><strong>Add customer</strong><small>Save new client details</small></div></button></div></div>
         </section>}
 
         {active === "create" && <section className="page create-page">
@@ -162,7 +194,7 @@ export default function BillingApp() {
           </div><div className="preview-wrap"><span className="preview-label">LIVE A4 PREVIEW</span><InvoicePreview ref={invoiceRef} data={{customer,website,email,phone,type,status,issueDate,dueDate,items,total,paid,advance,advancePct,due,nextNumber:effectiveNumber,notes,signature,installationDetails,serialDetails,softwareDetails,warrantyDetails,businessName,businessWebsite,businessPhone,businessEmail,signerName,signerTitle,brandMessage,terms,customLogo}}/></div></div>
         </section>}
 
-        {active === "documents" && <section className="page"><div className="panel"><PanelTitle title="All documents" sub="Invoices, quotations and receipts saved on this device"/><div className="search"><Search size={18}/><input placeholder="Search documents..."/></div><DocumentTable docs={docs}/></div></section>}
+        {active === "documents" && <section className="page"><div className="panel"><PanelTitle title="All documents" sub="Invoices, quotations and receipts saved on this device"/><div className="search"><Search size={18}/><input placeholder="Search documents..."/></div><DocumentTable docs={docs} onEdit={editDocument}/></div></section>}
         {active === "customers" && <EmptyPage icon={UsersRound} title="Customer directory" text="Customer profiles are created automatically when you save documents." action={()=>setActive("create")}/>} 
         {active === "settings" && <section className="page"><div className="panel settings-panel"><PanelTitle title="Business settings" sub="Default company information used on every document"/><div className="settings-grid"><Field label="Business name"><input defaultValue="Harsh Apex Digital Solutions"/></Field><Field label="Website"><input defaultValue="harshapex.com.lk"/></Field><Field label="Phone"><input defaultValue="077 066 3154"/></Field><Field label="Email"><input defaultValue="hello@harshapex.com.lk"/></Field></div><button className="primary" onClick={()=>notify("Settings saved")}>Save settings</button></div></section>}
       </main>
@@ -174,7 +206,7 @@ function Stat({icon:Icon,label,value,hint,tone}:{icon:any,label:string,value:str
 function PanelTitle({title,sub}:{title:string,sub:string}){return <div className="panel-title"><div><h3>{title}</h3><p>{sub}</p></div><button><ChevronDown size={18}/></button></div>}
 function FormSection({title,children}:{title:string,children:React.ReactNode}){return <div className="form-section"><h3>{title}</h3>{children}</div>}
 function Field({label,children}:{label:string,children:React.ReactNode}){return <label className="field"><span>{label}</span>{children}</label>}
-function DocumentTable({docs}:{docs:DocumentRecord[]}){return <div className="table-wrap"><table><thead><tr><th>Document</th><th>Customer</th><th>Total</th><th>Status</th><th>Date</th></tr></thead><tbody>{docs.map(d=><tr key={d.id}><td><strong>{d.id}</strong><small>{d.type}</small></td><td>{d.customer}</td><td>LKR {money(d.total)}</td><td><span className={`badge ${d.status.toLowerCase().replace(" ","-")}`}>{d.status}</span></td><td>{d.date}</td></tr>)}</tbody></table></div>}
+function DocumentTable({docs,onEdit}:{docs:DocumentRecord[];onEdit:(document:DocumentRecord)=>void}){return <div className="table-wrap"><table><thead><tr><th>Document</th><th>Customer</th><th>Total</th><th>Status</th><th>Date</th><th>Action</th></tr></thead><tbody>{docs.map(d=><tr key={d.id}><td><strong>{d.id}</strong><small>{d.type}</small></td><td>{d.customer}</td><td>LKR {money(d.total)}</td><td><span className={`badge ${d.status.toLowerCase().replace(" ","-")}`}>{d.status}</span></td><td>{d.date}</td><td><button className="edit-action" onClick={()=>onEdit(d)}>Edit</button></td></tr>)}</tbody></table></div>}
 function EmptyPage({icon:Icon,title,text,action}:{icon:any,title:string,text:string,action:()=>void}){return <section className="page empty"><span><Icon/></span><h2>{title}</h2><p>{text}</p><button className="primary" onClick={action}><Plus/>Create document</button></section>}
 
 import { forwardRef } from "react";
