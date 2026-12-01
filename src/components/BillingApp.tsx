@@ -108,19 +108,17 @@ export default function BillingApp() {
     notify("Document saved successfully");
   };
 
-  const downloadPdf = async () => {
+  const downloadPng = async () => {
     if (!invoiceRef.current) return;
     setSaving(true);
     try {
       const html2canvas = (await import("html2canvas")).default;
-      const { jsPDF } = await import("jspdf");
-      const canvas = await html2canvas(invoiceRef.current, { scale: 2, useCORS: true, backgroundColor: "#ffffff", logging: false });
-      const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
-      const width = 210;
-      const height = canvas.height * width / canvas.width;
-      pdf.addImage(canvas.toDataURL("image/jpeg", 0.95), "JPEG", 0, 0, width, Math.min(height, 297));
-      pdf.save(`${effectiveNumber}-${customer.replace(/\s+/g, "-")}.pdf`);
-      notify("PDF downloaded");
+      const canvas = await html2canvas(invoiceRef.current, { scale: 3, useCORS: true, backgroundColor: "#ffffff", logging: false });
+      const link = document.createElement("a");
+      link.download = `${effectiveNumber}-${customer.replace(/\s+/g, "-")}-Photoshop.png`;
+      link.href = canvas.toDataURL("image/png");
+      link.click();
+      notify("High-resolution Photoshop PNG downloaded");
     } finally { setSaving(false); }
   };
 
@@ -153,7 +151,7 @@ export default function BillingApp() {
         </section>}
 
         {active === "create" && <section className="page create-page">
-          <div className="studio-toolbar"><div><span className="eyebrow">LIVE DOCUMENT BUILDER</span><h2>Create a polished document</h2></div><div><button className="secondary" onClick={saveDocument}><Save size={17}/>Save</button><button className="secondary" onClick={()=>window.print()}><Printer size={17}/>Print</button><button className="primary" onClick={downloadPdf} disabled={saving}><Download size={17}/>{saving ? "Generating..." : "Download PDF"}</button></div></div>
+          <div className="studio-toolbar"><div><span className="eyebrow">LIVE DOCUMENT BUILDER</span><h2>Create a polished document</h2></div><div><button className="secondary" onClick={saveDocument}><Save size={17}/>Save</button><button className="secondary" onClick={()=>window.print()}><Printer size={17}/>Illustrator PDF</button><button className="primary" onClick={downloadPng} disabled={saving}><Download size={17}/>{saving ? "Generating..." : "Photoshop PNG"}</button></div></div><div className="export-note"><strong>Illustrator PDF:</strong> click and choose Save as PDF. Text and vector layout stay sharp. <strong>Photoshop PNG:</strong> downloads a high-resolution 3x image.</div>
           <div className="builder-layout"><div className="form-panel">
             <FormSection title="Document details"><div className="field-grid"><Field label="Document type"><select value={type} onChange={e=>setType(e.target.value as DocType)}><option>Quotation</option><option>Advance Payment Invoice</option><option>Full Payment Invoice</option><option>Payment Receipt</option></select></Field><Field label="Payment status"><select value={status} onChange={e=>setStatus(e.target.value as Status)}><option>Pending</option><option>Partially Paid</option><option>Paid</option><option>Unpaid</option><option>Overdue</option></select></Field><Field label="Issue date"><input type="date" value={issueDate} onChange={e=>setIssueDate(e.target.value)}/></Field><Field label="Due date"><input type="date" value={dueDate} onChange={e=>setDueDate(e.target.value)}/></Field><Field label="Custom document number"><input value={customNumber} onChange={e=>setCustomNumber(e.target.value)} placeholder={nextNumber}/></Field></div></FormSection>
             <FormSection title="PDF branding & company"><div className="field-grid"><Field label="Business name"><input value={businessName} onChange={e=>setBusinessName(e.target.value)}/></Field><Field label="Website"><input value={businessWebsite} onChange={e=>setBusinessWebsite(e.target.value)}/></Field><Field label="Phone"><input value={businessPhone} onChange={e=>setBusinessPhone(e.target.value)}/></Field><Field label="Email"><input value={businessEmail} onChange={e=>setBusinessEmail(e.target.value)}/></Field><Field label="Signer name"><input value={signerName} onChange={e=>setSignerName(e.target.value)}/></Field><Field label="Signer title"><input value={signerTitle} onChange={e=>setSignerTitle(e.target.value)}/></Field></div><Field label="Header message"><textarea value={brandMessage} onChange={e=>setBrandMessage(e.target.value)}/></Field><Field label="Terms & conditions - one item per line"><textarea value={terms} onChange={e=>setTerms(e.target.value)}/></Field><div className="signature-upload"><label><span>PDF LOGO</span><input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>handleLogo(e.target.files?.[0])}/></label>{customLogo&&<div><img src={customLogo} alt="Uploaded logo"/><button type="button" onClick={()=>{setCustomLogo("");localStorage.removeItem("harsh-apex-custom-logo")}}>Use default</button></div>}</div></FormSection>
