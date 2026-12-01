@@ -39,6 +39,16 @@ export default function BillingApp() {
   const [serialDetails, setSerialDetails] = useState("");
   const [softwareDetails, setSoftwareDetails] = useState("");
   const [warrantyDetails, setWarrantyDetails] = useState("");
+  const [customNumber, setCustomNumber] = useState("");
+  const [businessName, setBusinessName] = useState("Harsh Apex Digital Solutions");
+  const [businessWebsite, setBusinessWebsite] = useState("harshapex.com.lk");
+  const [businessPhone, setBusinessPhone] = useState("077 066 3154");
+  const [businessEmail, setBusinessEmail] = useState("hello@harshapex.com.lk");
+  const [signerName, setSignerName] = useState("K. Chamilka Harshan");
+  const [signerTitle, setSignerTitle] = useState("Founder / Lead Developer");
+  const [brandMessage, setBrandMessage] = useState("BUSINESS\nOUR DIGITAL SOLUTION\nWE BUILD WEBSITES, SYSTEMS\nAND SMART SOLUTIONS");
+  const [terms, setTerms] = useState("This document is issued by Harsh Apex Digital Solutions.\nWork commences after the agreed advance payment is received.\nRemaining balance is due upon project completion and delivery.\nIncluded services are provided at no additional charge.");
+  const [customLogo, setCustomLogo] = useState("");
   const [items, setItems] = useState<Item[]>([
     { id: 1, name: "Full E-Commerce Website Redesign & Development", description: "Complete redesign and development of e-commerce website", qty: 1, price: 30000 },
     { id: 2, name: "Web Hosting (1 Year) - INCLUDED", description: "1 year web hosting included at no additional charge", qty: 1, price: 0, free: true },
@@ -53,6 +63,8 @@ export default function BillingApp() {
     if (saved) setDocs(JSON.parse(saved));
     const savedSignature = localStorage.getItem("harsh-apex-signature");
     if (savedSignature) setSignature(savedSignature);
+    const savedLogo = localStorage.getItem("harsh-apex-custom-logo");
+    if (savedLogo) setCustomLogo(savedLogo);
   }, []);
 
   const total = useMemo(() => items.reduce((sum, item) => sum + item.qty * item.price, 0), [items]);
@@ -60,10 +72,22 @@ export default function BillingApp() {
   const displayPaid = type === "Advance Payment Invoice" && paid === 0 ? 0 : paid;
   const due = Math.max(total - displayPaid, 0);
   const nextNumber = `${type === "Quotation" ? "HA-QTN" : type === "Payment Receipt" ? "HA-RCP" : type === "Full Payment Invoice" ? "HA-INV" : "HA-ADV"}-2026-${String(docs.length + 1).padStart(3, "0")}`;
+  const effectiveNumber = customNumber.trim() || nextNumber;
 
   const notify = (message: string) => { setToast(message); setTimeout(() => setToast(""), 2600); };
   const updateItem = (id: number, field: keyof Item, value: string | number | boolean) => setItems(items.map(i => i.id === id ? { ...i, [field]: value } : i));
   const addItem = () => setItems([...items, { id: Date.now(), name: "New service", description: "", qty: 1, price: 0 }]);
+  const handleLogo = (file?: File) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const value = String(reader.result || "");
+      setCustomLogo(value);
+      localStorage.setItem("harsh-apex-custom-logo", value);
+      notify("Logo uploaded successfully");
+    };
+    reader.readAsDataURL(file);
+  };
   const handleSignature = (file?: File) => {
     if (!file) return;
     const reader = new FileReader();
@@ -78,7 +102,7 @@ export default function BillingApp() {
 
   const saveDocument = () => {
     const effectiveStatus: Status = paid >= total && total > 0 ? "Paid" : paid > 0 ? "Partially Paid" : status;
-    const record = { id: nextNumber, customer, type, total, paid, status: effectiveStatus, date: issueDate };
+    const record = { id: effectiveNumber, customer, type, total, paid, status: effectiveStatus, date: issueDate };
     const updated = [record, ...docs];
     setDocs(updated); localStorage.setItem("harsh-apex-documents", JSON.stringify(updated));
     notify("Document saved successfully");
@@ -95,7 +119,7 @@ export default function BillingApp() {
       const width = 210;
       const height = canvas.height * width / canvas.width;
       pdf.addImage(canvas.toDataURL("image/jpeg", 0.95), "JPEG", 0, 0, width, Math.min(height, 297));
-      pdf.save(`${nextNumber}-${customer.replace(/\s+/g, "-")}.pdf`);
+      pdf.save(`${effectiveNumber}-${customer.replace(/\s+/g, "-")}.pdf`);
       notify("PDF downloaded");
     } finally { setSaving(false); }
   };
@@ -131,12 +155,13 @@ export default function BillingApp() {
         {active === "create" && <section className="page create-page">
           <div className="studio-toolbar"><div><span className="eyebrow">LIVE DOCUMENT BUILDER</span><h2>Create a polished document</h2></div><div><button className="secondary" onClick={saveDocument}><Save size={17}/>Save</button><button className="secondary" onClick={()=>window.print()}><Printer size={17}/>Print</button><button className="primary" onClick={downloadPdf} disabled={saving}><Download size={17}/>{saving ? "Generating..." : "Download PDF"}</button></div></div>
           <div className="builder-layout"><div className="form-panel">
-            <FormSection title="Document details"><div className="field-grid"><Field label="Document type"><select value={type} onChange={e=>setType(e.target.value as DocType)}><option>Quotation</option><option>Advance Payment Invoice</option><option>Full Payment Invoice</option><option>Payment Receipt</option></select></Field><Field label="Payment status"><select value={status} onChange={e=>setStatus(e.target.value as Status)}><option>Pending</option><option>Partially Paid</option><option>Paid</option><option>Unpaid</option><option>Overdue</option></select></Field><Field label="Issue date"><input type="date" value={issueDate} onChange={e=>setIssueDate(e.target.value)}/></Field><Field label="Due date"><input type="date" value={dueDate} onChange={e=>setDueDate(e.target.value)}/></Field></div></FormSection>
+            <FormSection title="Document details"><div className="field-grid"><Field label="Document type"><select value={type} onChange={e=>setType(e.target.value as DocType)}><option>Quotation</option><option>Advance Payment Invoice</option><option>Full Payment Invoice</option><option>Payment Receipt</option></select></Field><Field label="Payment status"><select value={status} onChange={e=>setStatus(e.target.value as Status)}><option>Pending</option><option>Partially Paid</option><option>Paid</option><option>Unpaid</option><option>Overdue</option></select></Field><Field label="Issue date"><input type="date" value={issueDate} onChange={e=>setIssueDate(e.target.value)}/></Field><Field label="Due date"><input type="date" value={dueDate} onChange={e=>setDueDate(e.target.value)}/></Field><Field label="Custom document number"><input value={customNumber} onChange={e=>setCustomNumber(e.target.value)} placeholder={nextNumber}/></Field></div></FormSection>
+            <FormSection title="PDF branding & company"><div className="field-grid"><Field label="Business name"><input value={businessName} onChange={e=>setBusinessName(e.target.value)}/></Field><Field label="Website"><input value={businessWebsite} onChange={e=>setBusinessWebsite(e.target.value)}/></Field><Field label="Phone"><input value={businessPhone} onChange={e=>setBusinessPhone(e.target.value)}/></Field><Field label="Email"><input value={businessEmail} onChange={e=>setBusinessEmail(e.target.value)}/></Field><Field label="Signer name"><input value={signerName} onChange={e=>setSignerName(e.target.value)}/></Field><Field label="Signer title"><input value={signerTitle} onChange={e=>setSignerTitle(e.target.value)}/></Field></div><Field label="Header message"><textarea value={brandMessage} onChange={e=>setBrandMessage(e.target.value)}/></Field><Field label="Terms & conditions - one item per line"><textarea value={terms} onChange={e=>setTerms(e.target.value)}/></Field><div className="signature-upload"><label><span>PDF LOGO</span><input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>handleLogo(e.target.files?.[0])}/></label>{customLogo&&<div><img src={customLogo} alt="Uploaded logo"/><button type="button" onClick={()=>{setCustomLogo("");localStorage.removeItem("harsh-apex-custom-logo")}}>Use default</button></div>}</div></FormSection>
             <FormSection title="Customer"><div className="field-grid"><Field label="Customer / Company"><input value={customer} onChange={e=>setCustomer(e.target.value)}/></Field><Field label="Website"><input value={website} onChange={e=>setWebsite(e.target.value)}/></Field><Field label="Phone / WhatsApp"><input value={phone} onChange={e=>setPhone(e.target.value)} placeholder="077 066 3154"/></Field><Field label="Email"><input value={email} onChange={e=>setEmail(e.target.value)} placeholder="client@email.com"/></Field></div></FormSection>
             <FormSection title="Services & items"><div className="item-editor">{items.map((item,index)=><div className="edit-item" key={item.id}><span className="item-no">{index+1}</span><div><input value={item.name} onChange={e=>updateItem(item.id,"name",e.target.value)}/><input className="muted-input" value={item.description} onChange={e=>updateItem(item.id,"description",e.target.value)} placeholder="Short description"/></div><input className="qty-input" type="number" min="1" value={item.qty} onChange={e=>updateItem(item.id,"qty",Number(e.target.value))}/><input className="price-input" type="number" min="0" value={item.price} onChange={e=>updateItem(item.id,"price",Number(e.target.value))}/><button onClick={()=>setItems(items.filter(i=>i.id!==item.id))}><Trash2 size={17}/></button></div>)}<button className="add-line" onClick={addItem}><Plus size={16}/>Add line item</button></div></FormSection>
             <FormSection title="Additional details"><div className="field-grid"><Field label="Installation details"><textarea value={installationDetails} onChange={e=>setInstallationDetails(e.target.value)} placeholder="Setup, installation location, requirements..."/></Field><Field label="Serial / License details"><textarea value={serialDetails} onChange={e=>setSerialDetails(e.target.value)} placeholder="Serial numbers or license information..."/></Field><Field label="Software details"><textarea value={softwareDetails} onChange={e=>setSoftwareDetails(e.target.value)} placeholder="Software, modules, versions and access..."/></Field><Field label="Warranty / Delivery"><textarea value={warrantyDetails} onChange={e=>setWarrantyDetails(e.target.value)} placeholder="Warranty period and delivery terms..."/></Field></div></FormSection>
             <FormSection title="Payment"><div className="field-grid"><Field label="Advance percentage"><input type="number" value={advancePct} onChange={e=>setAdvancePct(Number(e.target.value))}/></Field><Field label="Amount paid (LKR)"><input type="number" value={paid} onChange={e=>setPaid(Number(e.target.value))}/></Field></div><Field label="Notes"><textarea value={notes} onChange={e=>setNotes(e.target.value)}/></Field><div className="signature-upload"><label><span>YOUR SIGNATURE</span><input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>handleSignature(e.target.files?.[0])}/></label>{signature&&<div><img src={signature} alt="Uploaded signature"/><button type="button" onClick={()=>{setSignature("");localStorage.removeItem("harsh-apex-signature")}}>Remove</button></div>}</div></FormSection>
-          </div><div className="preview-wrap"><span className="preview-label">LIVE A4 PREVIEW</span><InvoicePreview ref={invoiceRef} data={{customer,website,email,phone,type,status,issueDate,dueDate,items,total,paid,advance,advancePct,due,nextNumber,notes,signature,installationDetails,serialDetails,softwareDetails,warrantyDetails}}/></div></div>
+          </div><div className="preview-wrap"><span className="preview-label">LIVE A4 PREVIEW</span><InvoicePreview ref={invoiceRef} data={{customer,website,email,phone,type,status,issueDate,dueDate,items,total,paid,advance,advancePct,due,nextNumber:effectiveNumber,notes,signature,installationDetails,serialDetails,softwareDetails,warrantyDetails,businessName,businessWebsite,businessPhone,businessEmail,signerName,signerTitle,brandMessage,terms,customLogo}}/></div></div>
         </section>}
 
         {active === "documents" && <section className="page"><div className="panel"><PanelTitle title="All documents" sub="Invoices, quotations and receipts saved on this device"/><div className="search"><Search size={18}/><input placeholder="Search documents..."/></div><DocumentTable docs={docs}/></div></section>}
@@ -158,15 +183,15 @@ import { forwardRef } from "react";
 const InvoicePreview = forwardRef<HTMLDivElement,{data:any}>(({data},ref)=>{
   const title = data.type.toUpperCase();
   return <div className="invoice" ref={ref}>
-    <div className="inv-hero"><img src="/logo.webp"/><div className="inv-message">BUSINESS<br/>OUR DIGITAL SOLUTION<br/>WE BUILD WEBSITES, SYSTEMS<br/>AND SMART SOLUTIONS</div><div className="inv-art"><i/><b/></div></div>
+    <div className="inv-hero"><img src={data.customLogo||"/logo.webp"}/><div className="inv-message">{data.brandMessage}</div><div className="inv-art"><i/><b/></div></div>
     <div className="inv-head"><div><h1>{title}</h1><p>#{data.nextNumber}</p></div><dl><dt>Issue Date</dt><dd>{data.issueDate}</dd><dt>Invoice Type</dt><dd>{data.type}</dd><dt>Payment Status</dt><dd>{data.status}</dd>{data.dueDate&&<><dt>Due Date</dt><dd>{data.dueDate}</dd></>}</dl></div>
-    <div className="inv-parties"><div><span>PREPARED FOR</span><strong>{data.customer||"Customer name"}</strong><p>{data.website}</p><p>{data.phone}</p></div><div><span>FROM</span><strong>Harsh Apex Digital Solutions</strong><p>harshapex.com.lk</p><p>077 066 3154</p></div></div>
+    <div className="inv-parties"><div><span>PREPARED FOR</span><strong>{data.customer||"Customer name"}</strong><p>{data.website}</p><p>{data.phone}</p></div><div><span>FROM</span><strong>{data.businessName}</strong><p>{data.businessWebsite}</p><p>{data.businessPhone}</p></div></div>
     <div className="inv-table"><div className="inv-row inv-th"><span>#</span><span>DESCRIPTION</span><span>QTY</span><span>UNIT PRICE</span><span>AMOUNT</span></div>{data.items.map((item:Item,index:number)=><div className="inv-row" key={item.id}><span>{index+1}</span><span><strong>{item.name}</strong><small>{item.description}</small></span><span>{item.qty}</span><span>{item.price===0?"FREE":money(item.price)}</span><span>{item.price===0?"FREE":money(item.qty*item.price)}</span></div>)}</div>
     <div className="inv-summary"><div><h3>PAYMENT SUMMARY</h3><p><span>Total Project Value</span><strong>LKR {money(data.total)}</strong></p><p><span>Advance ({data.advancePct}%)</span><strong>LKR {money(data.advance)}</strong></p><p><span>Amount Paid</span><strong>LKR {money(data.paid)}</strong></p><p><span>Remaining Balance</span><strong>LKR {money(data.due)}</strong></p></div><div className="amount-card"><span>{data.customer} - {data.type}</span><h3>{data.type==="Quotation"?"TOTAL ESTIMATE":data.due===0?"PAYMENT COMPLETE":`${data.advancePct}% ADVANCE PAYMENT`}</h3><div><b>AMOUNT DUE</b><strong>LKR {money(data.type==="Advance Payment Invoice"?data.advance:data.due||data.total)}</strong></div></div></div>
     {(data.installationDetails||data.serialDetails||data.softwareDetails||data.warrantyDetails)&&<div className="inv-extra"><h3>PROJECT / INSTALLATION DETAILS</h3><div>{data.installationDetails&&<p><b>Installation</b><span>{data.installationDetails}</span></p>}{data.serialDetails&&<p><b>Serial / License</b><span>{data.serialDetails}</span></p>}{data.softwareDetails&&<p><b>Software</b><span>{data.softwareDetails}</span></p>}{data.warrantyDetails&&<p><b>Warranty / Delivery</b><span>{data.warrantyDetails}</span></p>}</div></div>}
-    <div className="inv-bottom"><div><h3>TERMS & CONDITIONS</h3><ol><li>This document is issued by Harsh Apex Digital Solutions.</li><li>Work commences after the agreed advance payment is received.</li><li>Remaining balance is due upon project completion and delivery.</li><li>Included services are provided at no additional charge.</li></ol><p>{data.notes}</p></div><div className="signature">{data.signature?<img src={data.signature} alt="Signature"/>:<em>Chamilka</em>}<strong>K. Chamilka Harshan</strong><span>Founder / Lead Developer</span><span>Harsh Apex Digital Solutions</span></div></div>
+    <div className="inv-bottom"><div><h3>TERMS & CONDITIONS</h3><ol>{String(data.terms||"").split("\n").filter(Boolean).map((term:string,index:number)=><li key={index}>{term}</li>)}</ol><p>{data.notes}</p></div><div className="signature">{data.signature?<img src={data.signature} alt="Signature"/>:<em>Chamilka</em>}<strong>{data.signerName}</strong><span>{data.signerTitle}</span><span>{data.businessName}</span></div></div>
     <div className="inv-services"><span>Websites & E-Commerce</span><span>AI WhatsApp Sales Bots</span><span>Cloud POS & Billing</span><span>UI/UX & Graphic Design</span></div>
-    <footer><div><strong>harshapex.com.lk</strong><span>077 066 3154</span><span>hello@harshapex.com.lk</span></div><b>LET&apos;S BUILD SOMETHING<br/>AMAZING TOGETHER</b></footer>
+    <footer><div><strong>{data.businessWebsite}</strong><span>{data.businessPhone}</span><span>{data.businessEmail}</span></div><b>LET&apos;S BUILD SOMETHING<br/>AMAZING TOGETHER</b></footer>
   </div>
 });
 InvoicePreview.displayName="InvoicePreview";
