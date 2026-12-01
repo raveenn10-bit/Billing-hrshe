@@ -1,0 +1,152 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  BarChart3, Check, ChevronDown, CircleDollarSign, Clock3, Download, FilePlus2,
+  FileText, LayoutDashboard, Menu, Plus, Printer, ReceiptText, Save, Search,
+  Settings, Trash2, UserRound, UsersRound, WalletCards, X
+} from "lucide-react";
+
+type DocType = "Quotation" | "Advance Payment Invoice" | "Full Payment Invoice" | "Payment Receipt";
+type Status = "Pending" | "Partially Paid" | "Paid" | "Unpaid" | "Overdue";
+type Item = { id: number; name: string; description: string; qty: number; price: number; free?: boolean };
+type DocumentRecord = { id: string; customer: string; type: DocType; total: number; paid: number; status: Status; date: string };
+
+const money = (value: number) => new Intl.NumberFormat("en-LK", { maximumFractionDigits: 0 }).format(value || 0);
+const today = new Date().toISOString().slice(0, 10);
+
+const seedDocs: DocumentRecord[] = [
+  { id: "HA-ADV-2026-001", customer: "RD Computers", type: "Advance Payment Invoice", total: 30000, paid: 0, status: "Pending", date: "2026-11-29" },
+];
+
+export default function BillingApp() {
+  const [active, setActive] = useState("dashboard");
+  const [mobileMenu, setMobileMenu] = useState(false);
+  const [docs, setDocs] = useState<DocumentRecord[]>(seedDocs);
+  const [customer, setCustomer] = useState("RD Computers");
+  const [website, setWebsite] = useState("rdcomputers.lk");
+  const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
+  const [type, setType] = useState<DocType>("Advance Payment Invoice");
+  const [status, setStatus] = useState<Status>("Pending");
+  const [issueDate, setIssueDate] = useState(today);
+  const [dueDate, setDueDate] = useState("");
+  const [paid, setPaid] = useState(15000);
+  const [advancePct, setAdvancePct] = useState(50);
+  const [notes, setNotes] = useState("Thank you for choosing Harsh Apex Digital Solutions.");
+  const [items, setItems] = useState<Item[]>([
+    { id: 1, name: "Full E-Commerce Website Redesign & Development", description: "Complete redesign and development of e-commerce website", qty: 1, price: 30000 },
+    { id: 2, name: "Web Hosting (1 Year) - INCLUDED", description: "1 year web hosting included at no additional charge", qty: 1, price: 0, free: true },
+    { id: 3, name: "SEO Services (3 Months) - INCLUDED", description: "3 months SEO services included at no additional charge", qty: 1, price: 0, free: true },
+  ]);
+  const [saving, setSaving] = useState(false);
+  const [toast, setToast] = useState("");
+  const invoiceRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const saved = localStorage.getItem("harsh-apex-documents");
+    if (saved) setDocs(JSON.parse(saved));
+  }, []);
+
+  const total = useMemo(() => items.reduce((sum, item) => sum + item.qty * item.price, 0), [items]);
+  const advance = Math.round(total * advancePct / 100);
+  const displayPaid = type === "Advance Payment Invoice" && paid === 0 ? 0 : paid;
+  const due = Math.max(total - displayPaid, 0);
+  const nextNumber = `${type === "Quotation" ? "HA-QTN" : type === "Payment Receipt" ? "HA-RCP" : type === "Full Payment Invoice" ? "HA-INV" : "HA-ADV"}-2026-${String(docs.length + 1).padStart(3, "0")}`;
+
+  const notify = (message: string) => { setToast(message); setTimeout(() => setToast(""), 2600); };
+  const updateItem = (id: number, field: keyof Item, value: string | number | boolean) => setItems(items.map(i => i.id === id ? { ...i, [field]: value } : i));
+  const addItem = () => setItems([...items, { id: Date.now(), name: "New service", description: "", qty: 1, price: 0 }]);
+
+  const saveDocument = () => {
+    const effectiveStatus: Status = paid >= total && total > 0 ? "Paid" : paid > 0 ? "Partially Paid" : status;
+    const record = { id: nextNumber, customer, type, total, paid, status: effectiveStatus, date: issueDate };
+    const updated = [record, ...docs];
+    setDocs(updated); localStorage.setItem("harsh-apex-documents", JSON.stringify(updated));
+    notify("Document saved successfully");
+  };
+
+  const downloadPdf = async () => {
+    if (!invoiceRef.current) return;
+    setSaving(true);
+    try {
+      const html2canvas = (await import("html2canvas")).default;
+      const { jsPDF } = await import("jspdf");
+      const canvas = await html2canvas(invoiceRef.current, { scale: 2, useCORS: true, backgroundColor: "#ffffff", logging: false });
+      const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+      const width = 210;
+      const height = canvas.height * width / canvas.width;
+      pdf.addImage(canvas.toDataURL("image/jpeg", 0.95), "JPEG", 0, 0, width, Math.min(height, 297));
+      pdf.save(`${nextNumber}-${customer.replace(/\s+/g, "-")}.pdf`);
+      notify("PDF downloaded");
+    } finally { setSaving(false); }
+  };
+
+  const nav = [
+    ["dashboard", "Dashboard", LayoutDashboard], ["create", "Create Document", FilePlus2],
+    ["documents", "Documents", ReceiptText], ["customers", "Customers", UsersRound], ["settings", "Settings", Settings]
+  ] as const;
+
+  return (
+    <div className="app-shell">
+      {toast && <div className="toast"><Check size={18}/>{toast}</div>}
+      <aside className={`sidebar ${mobileMenu ? "open" : ""}`}>
+        <div className="brand"><img src="/logo.webp" alt="Harsh Apex"/><div><strong>HARSH APEX</strong><span>BILLING STUDIO</span></div><button className="close-mobile" onClick={() => setMobileMenu(false)}><X/></button></div>
+        <nav>{nav.map(([id, label, Icon]) => <button key={id} className={active === id ? "active" : ""} onClick={() => { setActive(id); setMobileMenu(false); }}><Icon size={19}/><span>{label}</span></button>)}</nav>
+        <div className="sidebar-card"><div className="pulse-dot"/><strong>All systems ready</strong><span>Local auto-save enabled</span></div>
+        <div className="sidebar-user"><div className="avatar">CH</div><div><strong>Chamilka Harshan</strong><span>Administrator</span></div></div>
+      </aside>
+      <main>
+        <header className="topbar"><button className="menu" onClick={() => setMobileMenu(true)}><Menu/></button><div><h1>{active === "create" ? "Document Studio" : active[0].toUpperCase() + active.slice(1)}</h1><p>Harsh Apex Digital Solutions</p></div><button className="primary" onClick={() => setActive("create")}><Plus size={18}/>New Document</button></header>
+
+        {active === "dashboard" && <section className="page dashboard-page">
+          <div className="welcome"><div><span className="eyebrow">BUSINESS OVERVIEW</span><h2>Good day, Chamilka.</h2><p>Track every quotation, invoice and payment from one clean workspace.</p></div><button onClick={() => setActive("create")}><FilePlus2/>Create document</button></div>
+          <div className="stats">
+            <Stat icon={CircleDollarSign} label="Total invoiced" value={`LKR ${money(docs.reduce((s,d)=>s+d.total,0))}`} hint="All documents" tone="blue"/>
+            <Stat icon={WalletCards} label="Payments received" value={`LKR ${money(docs.reduce((s,d)=>s+d.paid,0))}`} hint="Recorded payments" tone="green"/>
+            <Stat icon={Clock3} label="Outstanding" value={`LKR ${money(docs.reduce((s,d)=>s+Math.max(d.total-d.paid,0),0))}`} hint="Pending collection" tone="amber"/>
+            <Stat icon={FileText} label="Documents" value={String(docs.length)} hint="Invoices & quotations" tone="purple"/>
+          </div>
+          <div className="grid-two"><div className="panel"><PanelTitle title="Recent documents" sub="Your latest billing activity"/><DocumentTable docs={docs.slice(0,5)}/></div><div className="panel quick"><PanelTitle title="Quick actions" sub="Start your most common tasks"/><button onClick={()=>{setType("Quotation");setActive("create")}}><span><FileText/></span><div><strong>New quotation</strong><small>Prepare a project estimate</small></div></button><button onClick={()=>{setType("Advance Payment Invoice");setActive("create")}}><span><ReceiptText/></span><div><strong>Advance invoice</strong><small>Request an upfront payment</small></div></button><button onClick={()=>setActive("customers")}><span><UserRound/></span><div><strong>Add customer</strong><small>Save new client details</small></div></button></div></div>
+        </section>}
+
+        {active === "create" && <section className="page create-page">
+          <div className="studio-toolbar"><div><span className="eyebrow">LIVE DOCUMENT BUILDER</span><h2>Create a polished document</h2></div><div><button className="secondary" onClick={saveDocument}><Save size={17}/>Save</button><button className="secondary" onClick={()=>window.print()}><Printer size={17}/>Print</button><button className="primary" onClick={downloadPdf} disabled={saving}><Download size={17}/>{saving ? "Generating..." : "Download PDF"}</button></div></div>
+          <div className="builder-layout"><div className="form-panel">
+            <FormSection title="Document details"><div className="field-grid"><Field label="Document type"><select value={type} onChange={e=>setType(e.target.value as DocType)}><option>Quotation</option><option>Advance Payment Invoice</option><option>Full Payment Invoice</option><option>Payment Receipt</option></select></Field><Field label="Payment status"><select value={status} onChange={e=>setStatus(e.target.value as Status)}><option>Pending</option><option>Partially Paid</option><option>Paid</option><option>Unpaid</option><option>Overdue</option></select></Field><Field label="Issue date"><input type="date" value={issueDate} onChange={e=>setIssueDate(e.target.value)}/></Field><Field label="Due date"><input type="date" value={dueDate} onChange={e=>setDueDate(e.target.value)}/></Field></div></FormSection>
+            <FormSection title="Customer"><div className="field-grid"><Field label="Customer / Company"><input value={customer} onChange={e=>setCustomer(e.target.value)}/></Field><Field label="Website"><input value={website} onChange={e=>setWebsite(e.target.value)}/></Field><Field label="Phone / WhatsApp"><input value={phone} onChange={e=>setPhone(e.target.value)} placeholder="077 066 3154"/></Field><Field label="Email"><input value={email} onChange={e=>setEmail(e.target.value)} placeholder="client@email.com"/></Field></div></FormSection>
+            <FormSection title="Services & items"><div className="item-editor">{items.map((item,index)=><div className="edit-item" key={item.id}><span className="item-no">{index+1}</span><div><input value={item.name} onChange={e=>updateItem(item.id,"name",e.target.value)}/><input className="muted-input" value={item.description} onChange={e=>updateItem(item.id,"description",e.target.value)} placeholder="Short description"/></div><input className="qty-input" type="number" min="1" value={item.qty} onChange={e=>updateItem(item.id,"qty",Number(e.target.value))}/><input className="price-input" type="number" min="0" value={item.price} onChange={e=>updateItem(item.id,"price",Number(e.target.value))}/><button onClick={()=>setItems(items.filter(i=>i.id!==item.id))}><Trash2 size={17}/></button></div>)}<button className="add-line" onClick={addItem}><Plus size={16}/>Add line item</button></div></FormSection>
+            <FormSection title="Payment"><div className="field-grid"><Field label="Advance percentage"><input type="number" value={advancePct} onChange={e=>setAdvancePct(Number(e.target.value))}/></Field><Field label="Amount paid (LKR)"><input type="number" value={paid} onChange={e=>setPaid(Number(e.target.value))}/></Field></div><Field label="Notes"><textarea value={notes} onChange={e=>setNotes(e.target.value)}/></Field></FormSection>
+          </div><div className="preview-wrap"><span className="preview-label">LIVE A4 PREVIEW</span><InvoicePreview ref={invoiceRef} data={{customer,website,email,phone,type,status,issueDate,dueDate,items,total,paid,advance,advancePct,due,nextNumber,notes}}/></div></div>
+        </section>}
+
+        {active === "documents" && <section className="page"><div className="panel"><PanelTitle title="All documents" sub="Invoices, quotations and receipts saved on this device"/><div className="search"><Search size={18}/><input placeholder="Search documents..."/></div><DocumentTable docs={docs}/></div></section>}
+        {active === "customers" && <EmptyPage icon={UsersRound} title="Customer directory" text="Customer profiles are created automatically when you save documents." action={()=>setActive("create")}/>} 
+        {active === "settings" && <section className="page"><div className="panel settings-panel"><PanelTitle title="Business settings" sub="Default company information used on every document"/><div className="settings-grid"><Field label="Business name"><input defaultValue="Harsh Apex Digital Solutions"/></Field><Field label="Website"><input defaultValue="harshapex.com.lk"/></Field><Field label="Phone"><input defaultValue="077 066 3154"/></Field><Field label="Email"><input defaultValue="hello@harshapex.com.lk"/></Field></div><button className="primary" onClick={()=>notify("Settings saved")}>Save settings</button></div></section>}
+      </main>
+    </div>
+  );
+}
+
+function Stat({icon:Icon,label,value,hint,tone}:{icon:any,label:string,value:string,hint:string,tone:string}){return <div className="stat"><span className={`stat-icon ${tone}`}><Icon/></span><div><p>{label}</p><strong>{value}</strong><small>{hint}</small></div></div>}
+function PanelTitle({title,sub}:{title:string,sub:string}){return <div className="panel-title"><div><h3>{title}</h3><p>{sub}</p></div><button><ChevronDown size={18}/></button></div>}
+function FormSection({title,children}:{title:string,children:React.ReactNode}){return <div className="form-section"><h3>{title}</h3>{children}</div>}
+function Field({label,children}:{label:string,children:React.ReactNode}){return <label className="field"><span>{label}</span>{children}</label>}
+function DocumentTable({docs}:{docs:DocumentRecord[]}){return <div className="table-wrap"><table><thead><tr><th>Document</th><th>Customer</th><th>Total</th><th>Status</th><th>Date</th></tr></thead><tbody>{docs.map(d=><tr key={d.id}><td><strong>{d.id}</strong><small>{d.type}</small></td><td>{d.customer}</td><td>LKR {money(d.total)}</td><td><span className={`badge ${d.status.toLowerCase().replace(" ","-")}`}>{d.status}</span></td><td>{d.date}</td></tr>)}</tbody></table></div>}
+function EmptyPage({icon:Icon,title,text,action}:{icon:any,title:string,text:string,action:()=>void}){return <section className="page empty"><span><Icon/></span><h2>{title}</h2><p>{text}</p><button className="primary" onClick={action}><Plus/>Create document</button></section>}
+
+import { forwardRef } from "react";
+const InvoicePreview = forwardRef<HTMLDivElement,{data:any}>(({data},ref)=>{
+  const title = data.type.toUpperCase();
+  return <div className="invoice" ref={ref}>
+    <div className="inv-hero"><img src="/logo.webp"/><div className="inv-message">BUSINESS<br/>OUR DIGITAL SOLUTION<br/>WE BUILD WEBSITES, SYSTEMS<br/>AND SMART SOLUTIONS</div><div className="inv-art"><i/><b/></div></div>
+    <div className="inv-head"><div><h1>{title}</h1><p>#{data.nextNumber}</p></div><dl><dt>Issue Date</dt><dd>{data.issueDate}</dd><dt>Invoice Type</dt><dd>{data.type}</dd><dt>Payment Status</dt><dd>{data.status}</dd>{data.dueDate&&<><dt>Due Date</dt><dd>{data.dueDate}</dd></>}</dl></div>
+    <div className="inv-parties"><div><span>PREPARED FOR</span><strong>{data.customer||"Customer name"}</strong><p>{data.website}</p><p>{data.phone}</p></div><div><span>FROM</span><strong>Harsh Apex Digital Solutions</strong><p>harshapex.com.lk</p><p>077 066 3154</p></div></div>
+    <div className="inv-table"><div className="inv-row inv-th"><span>#</span><span>DESCRIPTION</span><span>QTY</span><span>UNIT PRICE</span><span>AMOUNT</span></div>{data.items.map((item:Item,index:number)=><div className="inv-row" key={item.id}><span>{index+1}</span><span><strong>{item.name}</strong><small>{item.description}</small></span><span>{item.qty}</span><span>{item.price===0?"FREE":money(item.price)}</span><span>{item.price===0?"FREE":money(item.qty*item.price)}</span></div>)}</div>
+    <div className="inv-summary"><div><h3>PAYMENT SUMMARY</h3><p><span>Total Project Value</span><strong>LKR {money(data.total)}</strong></p><p><span>Advance ({data.advancePct}%)</span><strong>LKR {money(data.advance)}</strong></p><p><span>Amount Paid</span><strong>LKR {money(data.paid)}</strong></p><p><span>Remaining Balance</span><strong>LKR {money(data.due)}</strong></p></div><div className="amount-card"><span>{data.customer} - {data.type}</span><h3>{data.type==="Quotation"?"TOTAL ESTIMATE":data.due===0?"PAYMENT COMPLETE":`${data.advancePct}% ADVANCE PAYMENT`}</h3><div><b>AMOUNT DUE</b><strong>LKR {money(data.type==="Advance Payment Invoice"?data.advance:data.due||data.total)}</strong></div></div></div>
+    <div className="inv-bottom"><div><h3>TERMS & CONDITIONS</h3><ol><li>This document is issued by Harsh Apex Digital Solutions.</li><li>Work commences after the agreed advance payment is received.</li><li>Remaining balance is due upon project completion and delivery.</li><li>Included services are provided at no additional charge.</li></ol><p>{data.notes}</p></div><div className="signature"><em>Chamilka</em><strong>K. Chamilka Harshan</strong><span>Founder / Lead Developer</span><span>Harsh Apex Digital Solutions</span></div></div>
+    <div className="inv-services"><span>Websites & E-Commerce</span><span>AI WhatsApp Sales Bots</span><span>Cloud POS & Billing</span><span>UI/UX & Graphic Design</span></div>
+    <footer><div><strong>harshapex.com.lk</strong><span>077 066 3154</span><span>hello@harshapex.com.lk</span></div><b>LET&apos;S BUILD SOMETHING<br/>AMAZING TOGETHER</b></footer>
+  </div>
+});
+InvoicePreview.displayName="InvoicePreview";
