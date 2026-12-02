@@ -14,7 +14,7 @@ import {
 type DocType = "Quotation" | "Advance Payment Invoice" | "Full Payment Invoice" | "Payment Receipt";
 type Status = "Pending" | "Partially Paid" | "Paid" | "Unpaid" | "Overdue";
 type Item = { id: number; name: string; description: string; qty: number; price: number; free?: boolean };
-type DocumentRecord = { id: string; customer: string; type: DocType; total: number; paid: number; status: Status; date: string; snapshot?: any };
+type DocumentRecord = { id: string; customer: string; type: DocType; total: number; paid: number; status: Status; date: string; snapshot?: any; deletedAt?: string | null };
 type CustomerRecord = { id: string; name: string; businessName: string; phone: string; email: string; website: string; address: string; notes: string; updatedAt?: string };
 
 const money = (value: number) => new Intl.NumberFormat("en-LK", { maximumFractionDigits: 0 }).format(value || 0);
@@ -30,6 +30,7 @@ export default function BillingApp() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [docs, setDocs] = useState<DocumentRecord[]>(seedDocs);
+  const [deletedDocs, setDeletedDocs] = useState<DocumentRecord[]>([]);
   const [customers, setCustomers] = useState<CustomerRecord[]>([]);
   const [customerSearch, setCustomerSearch] = useState("");
   const [customerSaving, setCustomerSaving] = useState(false);
@@ -117,7 +118,7 @@ export default function BillingApp() {
     })));
     const { data, error } = await supabase
       .from("documents")
-      .select("document_number, customer_name, document_type, total, paid, status, issue_date, snapshot")
+      .select("document_number, customer_name, document_type, total, paid, status, issue_date, snapshot, deleted_at")
       .order("created_at", { ascending: false });
     if (error) { notify("Could not load cloud documents"); return; }
     if (data?.length) {
@@ -130,9 +131,13 @@ export default function BillingApp() {
         status: row.status as Status,
         date: row.issue_date,
         snapshot: row.snapshot,
+        deletedAt: row.deleted_at,
       }));
-      setDocs(cloudDocs);
-      localStorage.setItem("harsh-apex-documents", JSON.stringify(cloudDocs));
+      const activeDocuments = cloudDocs.filter(document => !document.deletedAt);
+      const backupDocuments = cloudDocs.filter(document => document.deletedAt);
+      setDocs(activeDocuments);
+      setDeletedDocs(backupDocuments);
+      localStorage.setItem("harsh-apex-documents", JSON.stringify(activeDocuments));
       return;
     }
     const localDocs: DocumentRecord[] = JSON.parse(localStorage.getItem("harsh-apex-documents") || "[]");
@@ -251,6 +256,7 @@ export default function BillingApp() {
         status: effectiveStatus,
         issue_date: issueDate,
         snapshot,
+        deleted_at: null,
       }, { onConflict: "user_id,document_number" });
       if (!error && customer.trim()) {
         const { data: savedCustomer } = await supabase.from("customers").upsert({
@@ -270,6 +276,30 @@ export default function BillingApp() {
     } else {
       notify("Document saved locally");
     }
+  };
+
+  const deleteDocument = async (document: DocumentRecord) => {
+    if (!user || !window.confirm(`Move ${document.id} to Backup & Restore? You can restore it later.`)) return;
+    const deletedAt = new Date().toISOString();
+    const { error } = await supabase.from("documents").update({ deleted_at: deletedAt }).eq("document_number", document.id);
+    if (error) { notify("Invoice could not be moved to backup"); return; }
+    const activeDocuments = docs.filter(item => item.id !== document.id);
+    setDocs(activeDocuments);
+    setDeletedDocs(current => [{ ...document, deletedAt }, ...current.filter(item => item.id !== document.id)]);
+    localStorage.setItem("harsh-apex-documents", JSON.stringify(activeDocuments));
+    notify("Invoice moved to Backup & Restore");
+  };
+
+  const restoreDocument = async (document: DocumentRecord) => {
+    if (!user) return;
+    const { error } = await supabase.from("documents").update({ deleted_at: null }).eq("document_number", document.id);
+    if (error) { notify("Invoice could not be restored"); return; }
+    const restored = { ...document, deletedAt: null };
+    const activeDocuments = [restored, ...docs.filter(item => item.id !== document.id)];
+    setDocs(activeDocuments);
+    setDeletedDocs(current => current.filter(item => item.id !== document.id));
+    localStorage.setItem("harsh-apex-documents", JSON.stringify(activeDocuments));
+    notify("Invoice and customer details restored");
   };
 
   const editDocument = (document: DocumentRecord) => {
@@ -363,7 +393,7 @@ export default function BillingApp() {
 
   const nav = [
     ["dashboard", "Dashboard", LayoutDashboard], ["create", "Create Document", FilePlus2],
-    ["documents", "Documents", ReceiptText], ["customers", "Customers", UsersRound], ["settings", "Settings", Settings]
+    ["documents", "Documents", ReceiptText], ["backup", "Backup & Restore", Trash2], ["customers", "Customers", UsersRound], ["settings", "Settings", Settings]
   ] as const;
 
   if (!authReady) return <div className="auth-loading"><div className="auth-spinner"/><p>Connecting securely...</p></div>;
@@ -390,7 +420,7 @@ export default function BillingApp() {
             <Stat icon={FileText} label="Documents" value={String(docs.length)} hint="Invoices & quotations" tone="purple"/>
             <Stat icon={UsersRound} label="Customers" value={String(customers.length)} hint="Saved contacts" tone="cyan"/>
           </div>
-          <div className="grid-two"><div className="panel"><PanelTitle title="Recent documents" sub="Your latest billing activity"/><DocumentTable docs={docs.slice(0,5)} onEdit={editDocument}/></div><div className="panel quick"><PanelTitle title="Quick actions" sub="Start your most common tasks"/><button onClick={()=>{setType("Quotation");setActive("create")}}><span><FileText/></span><div><strong>New quotation</strong><small>Prepare a project estimate</small></div></button><button onClick={()=>{setType("Advance Payment Invoice");setActive("create")}}><span><ReceiptText/></span><div><strong>Advance invoice</strong><small>Request an upfront payment</small></div></button><button onClick={()=>setActive("customers")}><span><UserRound/></span><div><strong>Add customer</strong><small>Save new client details</small></div></button></div></div>
+          <div className="grid-two"><div className="panel"><PanelTitle title="Recent documents" sub="Your latest billing activity"/><DocumentTable docs={docs.slice(0,5)} onEdit={editDocument} onDelete={deleteDocument}/></div><div className="panel quick"><PanelTitle title="Quick actions" sub="Start your most common tasks"/><button onClick={()=>{setType("Quotation");setActive("create")}}><span><FileText/></span><div><strong>New quotation</strong><small>Prepare a project estimate</small></div></button><button onClick={()=>{setType("Advance Payment Invoice");setActive("create")}}><span><ReceiptText/></span><div><strong>Advance invoice</strong><small>Request an upfront payment</small></div></button><button onClick={()=>setActive("customers")}><span><UserRound/></span><div><strong>Add customer</strong><small>Save new client details</small></div></button></div></div>
         </section>}
 
         {active === "create" && <section className="page create-page">
@@ -405,7 +435,8 @@ export default function BillingApp() {
           </div><div className="preview-wrap"><span className="preview-label">LIVE A4 PREVIEW</span><InvoicePreview ref={invoiceRef} data={{customer,website,email,phone,type,status,issueDate,dueDate,items,total,paid,advance,advancePct,due,nextNumber:effectiveNumber,notes,signature,installationDetails,serialDetails,softwareDetails,warrantyDetails,businessName,businessWebsite,businessPhone,businessEmail,signerName,signerTitle,brandMessage,terms,customLogo}}/></div></div>
         </section>}
 
-        {active === "documents" && <section className="page"><div className="panel"><PanelTitle title="All documents" sub="Invoices, quotations and receipts saved on this device"/><div className="search"><Search size={18}/><input placeholder="Search documents..."/></div><DocumentTable docs={docs} onEdit={editDocument}/></div></section>}
+        {active === "documents" && <section className="page"><div className="panel"><PanelTitle title="All documents" sub="Invoices, quotations and receipts securely saved to cloud"/><div className="search"><Search size={18}/><input placeholder="Search documents..."/></div><DocumentTable docs={docs} onEdit={editDocument} onDelete={deleteDocument}/></div></section>}
+        {active === "backup" && <section className="page backup-page"><div className="backup-heading"><div><span className="eyebrow">SAFE RECOVERY</span><h2>Backup & Restore</h2><p>Deleted invoices remain securely stored with customer, payment and item details.</p></div><span className="backup-count">{deletedDocs.length} backups</span></div><div className="panel"><PanelTitle title="Deleted invoices" sub="Restore a complete document whenever you need it"/><BackupTable docs={deletedDocs} onRestore={restoreDocument}/></div></section>}
         {active === "customers" && <CustomerDirectory customers={customers} search={customerSearch} onSearch={setCustomerSearch} draft={customerDraft} onDraft={setCustomerDraft} onSave={saveCustomer} onEdit={setCustomerDraft} onUse={useCustomer} saving={customerSaving}/>} 
         {active === "settings" && <section className="page settings-page"><div className="panel settings-panel"><PanelTitle title="Business settings" sub="Default company information securely synced to every device"/><div className="settings-grid"><Field label="Business name"><input value={businessName} onChange={e=>setBusinessName(e.target.value)}/></Field><Field label="Website"><input value={businessWebsite} onChange={e=>setBusinessWebsite(e.target.value)}/></Field><Field label="Phone"><input value={businessPhone} onChange={e=>setBusinessPhone(e.target.value)}/></Field><Field label="Email"><input type="email" value={businessEmail} onChange={e=>setBusinessEmail(e.target.value)}/></Field></div><button className="primary" onClick={saveBusinessSettings}>Save settings to cloud</button></div><AccountSecurity notify={notify}/></section>}
       </main>
@@ -417,7 +448,8 @@ function Stat({icon:Icon,label,value,hint,tone}:{icon:any,label:string,value:str
 function PanelTitle({title,sub}:{title:string,sub:string}){return <div className="panel-title"><div><h3>{title}</h3><p>{sub}</p></div><button><ChevronDown size={18}/></button></div>}
 function FormSection({title,children}:{title:string,children:React.ReactNode}){return <div className="form-section"><h3>{title}</h3>{children}</div>}
 function Field({label,children}:{label:string,children:React.ReactNode}){return <label className="field"><span>{label}</span>{children}</label>}
-function DocumentTable({docs,onEdit}:{docs:DocumentRecord[];onEdit:(document:DocumentRecord)=>void}){return <div className="table-wrap"><table><thead><tr><th>Document</th><th>Customer</th><th>Total</th><th>Status</th><th>Date</th><th>Action</th></tr></thead><tbody>{docs.map(d=><tr key={d.id}><td><strong>{d.id}</strong><small>{d.type}</small></td><td>{d.customer}</td><td>LKR {money(d.total)}</td><td><span className={`badge ${d.status.toLowerCase().replace(" ","-")}`}>{d.status}</span></td><td>{d.date}</td><td><button className="edit-action" onClick={()=>onEdit(d)}>Edit</button></td></tr>)}</tbody></table></div>}
+function DocumentTable({docs,onEdit,onDelete}:{docs:DocumentRecord[];onEdit:(document:DocumentRecord)=>void;onDelete?:(document:DocumentRecord)=>void}){return <div className="table-wrap"><table><thead><tr><th>Document</th><th>Customer</th><th>Total</th><th>Status</th><th>Date</th><th>Action</th></tr></thead><tbody>{docs.map(d=><tr key={d.id}><td><strong>{d.id}</strong><small>{d.type}</small></td><td>{d.customer}</td><td>LKR {money(d.total)}</td><td><span className={`badge ${d.status.toLowerCase().replace(" ","-")}`}>{d.status}</span></td><td>{d.date}</td><td><div className="document-actions"><button className="edit-action" onClick={()=>onEdit(d)}>Edit</button>{onDelete&&<button className="delete-action" onClick={()=>onDelete(d)}><Trash2 size={14}/>Delete</button>}</div></td></tr>)}</tbody></table></div>}
+function BackupTable({docs,onRestore}:{docs:DocumentRecord[];onRestore:(document:DocumentRecord)=>void}){return docs.length?<div className="table-wrap"><table><thead><tr><th>Document</th><th>Customer</th><th>Total</th><th>Deleted</th><th>Recovery</th></tr></thead><tbody>{docs.map(d=><tr key={d.id}><td><strong>{d.id}</strong><small>{d.type}</small></td><td><strong>{d.customer}</strong><small>{d.snapshot?.phone||d.snapshot?.email||"Customer details included"}</small></td><td>LKR {money(d.total)}</td><td>{d.deletedAt?new Date(d.deletedAt).toLocaleDateString("en-LK"):"-"}</td><td><button className="restore-action" onClick={()=>onRestore(d)}><Save size={14}/>Restore invoice</button></td></tr>)}</tbody></table></div>:<div className="backup-empty"><Trash2/><strong>No deleted invoices</strong><span>Deleted documents will appear here and remain available for recovery.</span></div>}
 function CustomerDirectory({customers,search,onSearch,draft,onDraft,onSave,onEdit,onUse,saving}:{customers:CustomerRecord[];search:string;onSearch:(value:string)=>void;draft:CustomerRecord;onDraft:React.Dispatch<React.SetStateAction<CustomerRecord>>;onSave:()=>void;onEdit:(customer:CustomerRecord)=>void;onUse:(customer:CustomerRecord)=>void;saving:boolean}){
   const filtered=customers.filter(item=>[item.name,item.businessName,item.phone,item.email].join(" ").toLowerCase().includes(search.toLowerCase()));
   return <section className="page customer-page">
