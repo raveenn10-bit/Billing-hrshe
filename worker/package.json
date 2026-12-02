@@ -1,0 +1,14 @@
+{
+  "name": "harsh-apex-wa-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Harsh Apex WhatsApp linked-device worker (Baileys) for Android Termux",
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node index.js", "check": "node --check index.js && node --check auth-store.js && node --check api.js" },
+  "dependencies": {
+    "@whiskeysockets/baileys": "7.0.0",
+    "pino": "^9.6.0",
+    "qrcode": "^1.5.4"
+  }
+}

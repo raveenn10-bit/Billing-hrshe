@@ -44,3 +44,20 @@ The existing +94 number is shown Connected in Meta Business Suite, but that is n
 5. Sign in to Billing Studio and open the new WhatsApp Leads tab to review, change statuses, open WhatsApp, and create quotations.
 
 The new in-app CRM tab lists leads after the webhook and database are connected. You can also inspect them in the Supabase Table Editor. No real WhatsApp messages are accessible until Meta production access/Coexistence are configured.
+
+---
+
+# Option B: WhatsApp QR / linked device (Android Termux worker)
+
+> **Risk warning:** this uses the unofficial WhatsApp Web protocol (Baileys). It is not approved by Meta, and the number can be restricted or banned — especially for bulk or unsolicited messages. Use it only for replying to customers who contact you. Every reply needs your approval in the dashboard. The official Meta Cloud API (Option A above) remains available and untouched.
+
+Architecture: Tablet (Termux, Baileys) ⇄ HTTPS + HMAC-signed requests ⇄ Vercel `/api/worker/*` ⇄ Supabase (service key stays on Vercel only). Gemini runs on Vercel. Session files on the tablet are AES-256-GCM encrypted.
+
+1. Supabase SQL editor: run `supabase/migrations/20261203_whatsapp_qr_worker.sql` (additive only).
+2. Tablet: `cd ~/Billing-hrshe && git pull && cd worker && chmod +x wa.sh && ./wa.sh setup` — copy the printed `WA_WORKER_SECRET`.
+3. Vercel → Environment Variables: add `WA_WORKER_SECRET` (and make sure `CRM_OWNER_USER_ID` or `WORKSPACE_OWNER_USER_ID`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY` exist). Redeploy.
+4. Tablet: `./wa.sh start`. Dashboard → AI Agent → **Connect with QR** (or **Pairing code**). Scan from WhatsApp → Linked devices.
+5. Incoming text, voice notes and images (≤3 MB) → Gemini suggestion, transcript, customer extraction and WhatsApp Leads. Approve & send queues the reply; the worker delivers it.
+
+Worker commands: `./wa.sh start | stop | restart | status | logs | qr | pair 94771234567 | update`.
+Only live messages received after linking are stored (no chat history import, groups/status ignored). **Disconnect** unlinks the device and removes the local session; CRM data is kept.
