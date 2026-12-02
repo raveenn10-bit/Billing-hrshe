@@ -1,0 +1,6 @@
+node_modules
+session
+logs
+.env
+.stop
+.supervisor.pid

@@ -6,10 +6,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import WhatsAppLeads, { type WhatsAppLead } from "@/components/WhatsAppLeads";
+import AIAgentModule from "@/components/AIAgentModule";
+import ConversationAnalysis, { type QuotePayload } from "@/components/ConversationAnalysis";
+import KnowledgeBase from "@/components/KnowledgeBase";
+import { calcTotals } from "@/lib/quote-math";
+import { authPost } from "@/lib/api-client";
 import {
-  BarChart3, Check, ChevronDown, CircleDollarSign, Clock3, Download, FilePlus2,
+  BarChart3, Bot, Check, ChevronDown, CircleDollarSign, Clock3, Download, FilePlus2,
   FileText, LayoutDashboard, Menu, Plus, Printer, ReceiptText, Save, Search,
-  Settings, Trash2, UserRound, UsersRound, WalletCards, X
+  Settings, Trash2, UserRound, UsersRound, WalletCards, X,
+  MessagesSquare, BookOpen,
 } from "lucide-react";
 
 type DocType = "Quotation" | "Advance Payment Invoice" | "Full Payment Invoice" | "Payment Receipt";
@@ -44,7 +50,7 @@ export default function BillingApp() {
   const [status, setStatus] = useState<Status>("Pending");
   const [issueDate, setIssueDate] = useState(today);
   const [dueDate, setDueDate] = useState("");
-  const [paid, setPaid] = useState(15000);
+  const [paid, setPaid] = useState(0); // never assume a payment
   const [advancePct, setAdvancePct] = useState(50);
   const [notes, setNotes] = useState("Thank you for choosing Harsh Apex Digital Solutions.");
   const [signature, setSignature] = useState("");
@@ -81,10 +87,9 @@ export default function BillingApp() {
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => undefined);
   }, []);
 
-  const total = useMemo(() => items.reduce((sum, item) => sum + item.qty * item.price, 0), [items]);
-  const advance = Math.round(total * advancePct / 100);
-  const displayPaid = type === "Advance Payment Invoice" && paid === 0 ? 0 : paid;
-  const due = Math.max(total - displayPaid, 0);
+  const totals = useMemo(() => calcTotals(items, advancePct, paid), [items, advancePct, paid]);
+  const { total, advance, due } = totals;
+  const [aiContext, setAiContext] = useState<{ draftId: string; conversationId: string | null; phone: string; warnings: string[] } | null>(null);
   const nextNumber = `${type === "Quotation" ? "HA-QTN" : type === "Payment Receipt" ? "HA-RCP" : type === "Full Payment Invoice" ? "HA-INV" : "HA-ADV"}-2026-${String(docs.length + 1).padStart(3, "0")}`;
   const effectiveNumber = customNumber.trim() || nextNumber;
 
@@ -334,9 +339,11 @@ export default function BillingApp() {
     notify("Document loaded for editing");
   };
 
-  const downloadPdf = async () => {
+  const downloadPdf = () => { buildPdf("save"); };
+  const buildPdf = async (mode: "save" | "base64"): Promise<string | null> => {
     const element = invoiceRef.current;
-    if (!element) return;
+    if (!element) return null;
+    let result: string | null = null;
     setSaving(true);
     const previousStyle = {
       transform: element.style.transform,
@@ -368,14 +375,29 @@ export default function BillingApp() {
       });
       const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true, putOnlyUsedFonts: true });
       pdf.addImage(canvas.toDataURL("image/jpeg", 0.96), "JPEG", 0, 0, 210, 297, undefined, "FAST");
-      pdf.save(`${effectiveNumber}-${customer.replace(/\s+/g, "-")}-A4.pdf`);
-      notify("Exact A4 PDF downloaded");
+      if (mode === "save") { pdf.save(`${effectiveNumber}-${customer.replace(/\s+/g, "-")}-A4.pdf`); notify("Exact A4 PDF downloaded"); }
+      else result = pdf.output("datauristring").split(",")[1] || null;
     } catch {
       notify("PDF download failed - please try again");
     } finally {
       Object.assign(element.style, previousStyle);
       setSaving(false);
     }
+    return result;
+  };
+
+  // Explicit admin approval → save document → queue PDF for the WhatsApp QR worker.
+  const approveAndSend = async () => {
+    if (!aiContext) return;
+    if (!items.length || items.some(i => i.price <= 0 && !i.free)) { notify("Enter every unit price before sending"); return; }
+    if (!window.confirm(`Approve and send ${effectiveNumber} to ${aiContext.phone} via WhatsApp?\n\nTotal: LKR ${money(total)}\nAdvance (${advancePct}%): LKR ${money(advance)}\nPaid: LKR ${money(paid)}`)) return;
+    await saveDocument();
+    const base64 = await buildPdf("base64");
+    if (!base64) { notify("PDF could not be generated"); return; }
+    try {
+      await authPost("/api/whatsapp/send", { conversationId: aiContext.conversationId, quotationDraftId: aiContext.draftId, text: `${type} ${effectiveNumber} – ${customer}. Total LKR ${money(total)}${type === "Quotation" ? `, advance ${advancePct}% (LKR ${money(advance)})` : ""}. Harsh Apex Digital Solutions`, document: { filename: `${effectiveNumber}.pdf`, base64 } });
+      notify("Approved – PDF queued for WhatsApp"); setAiContext(null);
+    } catch (e) { notify(e instanceof Error ? e.message : "Send failed"); }
   };
 
   const downloadPng = async () => {
@@ -394,7 +416,7 @@ export default function BillingApp() {
 
   const nav = [
     ["dashboard", "Dashboard", LayoutDashboard], ["create", "Create Document", FilePlus2],
-    ["documents", "Documents", ReceiptText], ["backup", "Backup & Restore", Trash2], ["customers", "Customers", UsersRound], ["leads", "WhatsApp Leads", UsersRound], ["settings", "Settings", Settings]
+    ["documents", "Documents", ReceiptText], ["backup", "Backup & Restore", Trash2], ["customers", "Customers", UsersRound], ["leads", "WhatsApp Leads", UsersRound], ["analysis", "Conversation Analysis", MessagesSquare], ["knowledge", "Knowledge Base", BookOpen], ["ai-agent", "AI Control Center", Bot], ["settings", "Settings", Settings]
   ] as const;
 
   if (!authReady) return <div className="auth-loading"><div className="auth-spinner"/><p>Connecting securely...</p></div>;
@@ -425,7 +447,7 @@ export default function BillingApp() {
         </section>}
 
         {active === "create" && <section className="page create-page">
-          <div className="studio-toolbar"><div><span className="eyebrow">LIVE DOCUMENT BUILDER</span><h2>Create a polished document</h2></div><div><button className="secondary" onClick={saveDocument}><Save size={17}/>Save</button><button className="primary" onClick={downloadPdf} disabled={saving}><Download size={17}/>{saving ? "Generating..." : "Download A4 PDF"}</button><button className="secondary" onClick={downloadPng} disabled={saving}><Download size={17}/>PNG</button></div></div><div className="export-note"><strong>A4 PDF:</strong> direct mobile download in standard 210 × 297 mm invoice size. <strong>PNG:</strong> optional high-resolution image export.</div>
+          <div className="studio-toolbar"><div><span className="eyebrow">LIVE DOCUMENT BUILDER</span><h2>Create a polished document</h2></div><div>{aiContext&&<button className="primary" onClick={approveAndSend} disabled={saving}><Check size={17}/>Approve &amp; send via WhatsApp</button>}<button className="secondary" onClick={saveDocument}><Save size={17}/>Save</button><button className="primary" onClick={downloadPdf} disabled={saving}><Download size={17}/>{saving ? "Generating..." : "Download A4 PDF"}</button><button className="secondary" onClick={downloadPng} disabled={saving}><Download size={17}/>PNG</button></div></div>{aiContext&&<div className="export-note ai-note"><strong>AI quotation for {aiContext.phone}.</strong> Review every field before approving.{aiContext.warnings.map((w,i)=><span key={i}> ⚠ {w}</span>)} <button className="link-btn" onClick={()=>setAiContext(null)}>Dismiss</button></div>}<div className="export-note"><strong>A4 PDF:</strong> direct mobile download in standard 210 × 297 mm invoice size. <strong>PNG:</strong> optional high-resolution image export.</div>
           <div className="builder-layout"><div className="form-panel">
             <FormSection title="Document details"><div className="field-grid"><Field label="Document type"><select value={type} onChange={e=>setType(e.target.value as DocType)}><option>Quotation</option><option>Advance Payment Invoice</option><option>Full Payment Invoice</option><option>Payment Receipt</option></select></Field><Field label="Payment status"><select value={status} onChange={e=>setStatus(e.target.value as Status)}><option>Pending</option><option>Partially Paid</option><option>Paid</option><option>Unpaid</option><option>Overdue</option></select></Field><Field label="Issue date"><input type="date" value={issueDate} onChange={e=>setIssueDate(e.target.value)}/></Field><Field label="Due date"><input type="date" value={dueDate} onChange={e=>setDueDate(e.target.value)}/></Field><Field label="Custom document number"><input value={customNumber} onChange={e=>setCustomNumber(e.target.value)} placeholder={nextNumber}/></Field></div></FormSection>
             <FormSection title="PDF branding & company"><div className="field-grid"><Field label="Business name"><input value={businessName} onChange={e=>setBusinessName(e.target.value)}/></Field><Field label="Website"><input value={businessWebsite} onChange={e=>setBusinessWebsite(e.target.value)}/></Field><Field label="Phone"><input value={businessPhone} onChange={e=>setBusinessPhone(e.target.value)}/></Field><Field label="Email"><input value={businessEmail} onChange={e=>setBusinessEmail(e.target.value)}/></Field><Field label="Signer name"><input value={signerName} onChange={e=>setSignerName(e.target.value)}/></Field><Field label="Signer title"><input value={signerTitle} onChange={e=>setSignerTitle(e.target.value)}/></Field></div><Field label="Header message"><textarea value={brandMessage} onChange={e=>setBrandMessage(e.target.value)}/></Field><Field label="Terms & conditions - one item per line"><textarea value={terms} onChange={e=>setTerms(e.target.value)}/></Field><div className="signature-upload"><label><span>PDF LOGO</span><input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>handleLogo(e.target.files?.[0])}/></label>{customLogo&&<div><img src={customLogo} alt="Uploaded logo"/><button type="button" onClick={()=>{setCustomLogo("");localStorage.removeItem("harsh-apex-custom-logo")}}>Use default</button></div>}</div></FormSection>
@@ -440,6 +462,16 @@ export default function BillingApp() {
         {active === "backup" && <section className="page backup-page"><div className="backup-heading"><div><span className="eyebrow">SAFE RECOVERY</span><h2>Backup & Restore</h2><p>Deleted invoices remain securely stored with customer, payment and item details.</p></div><span className="backup-count">{deletedDocs.length} backups</span></div><div className="panel"><PanelTitle title="Deleted invoices" sub="Restore a complete document whenever you need it"/><BackupTable docs={deletedDocs} onRestore={restoreDocument}/></div></section>}
         {active === "customers" && <CustomerDirectory customers={customers} search={customerSearch} onSearch={setCustomerSearch} draft={customerDraft} onDraft={setCustomerDraft} onSave={saveCustomer} onEdit={setCustomerDraft} onUse={useCustomer} saving={customerSaving}/>}
         {active === "leads" && <WhatsAppLeads onQuote={(lead: WhatsAppLead) => { setCustomer(lead.business_name || lead.contact_name); setPhone("+" + lead.phone); setType("Quotation"); setItems([{ id: Date.now(), name: lead.service || "Requested Service", description: lead.summary || "", qty: 1, price: 0 }]); setActive("create"); notify("Lead details added to quotation"); }}/>} 
+        {active === "ai-agent" && <AIAgentModule user={user}/>} 
+        {active === "analysis" && <ConversationAnalysis onOpenDocument={(q: QuotePayload) => {
+          // Load ONLY this customer's data and reset everything left over from the previous document.
+          setCustomer(q.customer); setPhone(q.phone); setEmail(q.email); setWebsite(q.website); setType(q.type); setStatus("Pending"); setCustomNumber("");
+          setInstallationDetails(""); setSerialDetails(""); setSoftwareDetails(""); setWarrantyDetails(q.deliveryTimeline);
+          setItems(q.items.map((i, n) => ({ id: Date.now() + n, name: i.name, description: i.description, qty: i.qty, price: i.price, free: i.free === true })));
+          setNotes(q.notes || "Thank you for choosing Harsh Apex Digital Solutions."); setAdvancePct(q.advancePct); setPaid(q.verifiedPaid);
+          setAiContext({ draftId: q.draftId, conversationId: q.conversationId, phone: q.phone, warnings: q.warnings });
+          setActive("create"); notify("AI quotation loaded – review, then approve"); }}/>}
+        {active === "knowledge" && <KnowledgeBase user={user}/>}
         {active === "settings" && <section className="page settings-page"><div className="panel settings-panel"><PanelTitle title="Business settings" sub="Default company information securely synced to every device"/><div className="settings-grid"><Field label="Business name"><input value={businessName} onChange={e=>setBusinessName(e.target.value)}/></Field><Field label="Website"><input value={businessWebsite} onChange={e=>setBusinessWebsite(e.target.value)}/></Field><Field label="Phone"><input value={businessPhone} onChange={e=>setBusinessPhone(e.target.value)}/></Field><Field label="Email"><input type="email" value={businessEmail} onChange={e=>setBusinessEmail(e.target.value)}/></Field></div><button className="primary" onClick={saveBusinessSettings}>Save settings to cloud</button></div><AccountSecurity notify={notify}/></section>}
       </main>
     </div>
@@ -486,7 +518,7 @@ const InvoicePreview = forwardRef<HTMLDivElement,{data:any}>(({data},ref)=>{
     <div className="inv-hero"><img src={data.customLogo||"/logo.webp"}/><div className="inv-message">{data.brandMessage}</div><div className="inv-art"><i/><b/></div></div>
     <div className="inv-head"><div><h1>{title}</h1><p>#{data.nextNumber}</p></div><dl><dt>Issue Date</dt><dd>{data.issueDate}</dd><dt>Invoice Type</dt><dd>{data.type}</dd><dt>Payment Status</dt><dd>{data.status}</dd>{data.dueDate&&<><dt>Due Date</dt><dd>{data.dueDate}</dd></>}</dl></div>
     <div className="inv-parties"><div><span>PREPARED FOR</span><strong>{data.customer||"Customer name"}</strong><p>{data.website}</p><p>{data.phone}</p></div><div><span>FROM</span><strong>{data.businessName}</strong><p>{data.businessWebsite}</p><p>{data.businessPhone}</p></div></div>
-    <div className="inv-table"><div className="inv-row inv-th"><span>#</span><span>DESCRIPTION</span><span>QTY</span><span>UNIT PRICE</span><span>AMOUNT</span></div>{data.items.map((item:Item,index:number)=><div className="inv-row" key={item.id}><span>{index+1}</span><span><strong>{item.name}</strong><small>{item.description}</small></span><span>{item.qty}</span><span>{item.price===0?"FREE":money(item.price)}</span><span>{item.price===0?"FREE":money(item.qty*item.price)}</span></div>)}</div>
+    <div className="inv-table"><div className="inv-row inv-th"><span>#</span><span>DESCRIPTION</span><span>QTY</span><span>UNIT PRICE</span><span>AMOUNT</span></div>{data.items.map((item:Item,index:number)=><div className="inv-row" key={item.id}><span>{index+1}</span><span><strong>{item.name}</strong><small>{item.description}</small></span><span>{item.qty}</span><span>{item.price===0&&item.free!==false?"FREE":money(item.price)}</span><span>{item.price===0&&item.free!==false?"FREE":money(item.qty*item.price)}</span></div>)}</div>
     <div className="inv-summary"><div><h3>PAYMENT SUMMARY</h3><p><span>Total Project Value</span><strong>LKR {money(data.total)}</strong></p><p><span>Advance ({data.advancePct}%)</span><strong>LKR {money(data.advance)}</strong></p><p><span>Amount Paid</span><strong>LKR {money(data.paid)}</strong></p><p><span>Remaining Balance</span><strong>LKR {money(data.due)}</strong></p></div><div className="amount-card"><span>{data.customer} - {data.type}</span><h3>{data.type==="Quotation"?"TOTAL ESTIMATE":data.due===0?"PAYMENT COMPLETE":`${data.advancePct}% ADVANCE PAYMENT`}</h3><div><b>AMOUNT DUE</b><strong>LKR {money(data.type==="Advance Payment Invoice"?data.advance:data.due||data.total)}</strong></div></div></div>
     {(data.installationDetails||data.serialDetails||data.softwareDetails||data.warrantyDetails)&&<div className="inv-extra"><h3>PROJECT / INSTALLATION DETAILS</h3><div>{data.installationDetails&&<p><b>Installation</b><span>{data.installationDetails}</span></p>}{data.serialDetails&&<p><b>Serial / License</b><span>{data.serialDetails}</span></p>}{data.softwareDetails&&<p><b>Software</b><span>{data.softwareDetails}</span></p>}{data.warrantyDetails&&<p><b>Warranty / Delivery</b><span>{data.warrantyDetails}</span></p>}</div></div>}
     <div className="inv-bottom"><div><h3>TERMS & CONDITIONS</h3><ol>{String(data.terms||"").split("\n").filter(Boolean).map((term:string,index:number)=><li key={index}>{term}</li>)}</ol><p>{data.notes}</p></div><div className="signature">{data.signature?<img src={data.signature} alt="Signature"/>:<em>Chamilka</em>}<strong>{data.signerName}</strong><span>{data.signerTitle}</span><span>{data.businessName}</span></div></div>
