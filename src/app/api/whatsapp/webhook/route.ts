@@ -1,6 +1,8 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
+import { runAgent } from "@/lib/ai-agent";
+import { sendWhatsAppText } from "@/lib/whatsapp";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -65,7 +67,7 @@ export async function POST(request: NextRequest) {
   const secret = process.env.META_APP_SECRET;
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceRole = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const ownerId = process.env.CRM_OWNER_USER_ID;
+  const ownerId = process.env.CRM_OWNER_USER_ID || process.env.WORKSPACE_OWNER_USER_ID;
   const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
   if (!secret || !supabaseUrl || !serviceRole || !ownerId || !phoneId)
     return NextResponse.json({ error: "Webhook not configured" }, { status: 503 });
@@ -83,14 +85,35 @@ export async function POST(request: NextRequest) {
       if (change.field !== "messages") continue;
       const value = change.value || {};
       if (String(value.metadata?.phone_number_id || "") !== phoneId) continue;
+      for (const receipt of value.statuses || []) await db.from("messages").update({ status: receipt.status }).eq("external_message_id", receipt.id).eq("user_id", ownerId);
       const names = new Map<string, string>((value.contacts || []).map((c: any) => [String(c.wa_id), String(c.profile?.name || "")]));
       for (const message of value.messages || []) {
         if (message.type !== "text" || !message.id || !message.from) continue;
         const body = String(message.text?.body || "").trim().slice(0, 2000);
         if (!body) continue;
-        const result = await classify(body);
-        if (!result.is_lead) continue;
         const phone = String(message.from).replace(/\D/g, "");
+        const profileName = names.get(phone) || "WhatsApp Customer";
+        const { data: conversation, error: conversationError } = await db.from("conversations").upsert({user_id:ownerId,wa_id:phone,customer_name:profileName,last_message_at:new Date().toISOString(),updated_at:new Date().toISOString()},{onConflict:"user_id,wa_id"}).select("*").single();
+        if(conversationError||!conversation) continue;
+        const {data:saved,error:messageError}=await db.from("messages").insert({user_id:ownerId,conversation_id:conversation.id,external_message_id:String(message.id),direction:"inbound",message_type:"text",body,status:"received"}).select("id").single();
+        if(messageError?.code==="23505") continue;
+        if(messageError||!saved) continue;
+        const {data:settings}=await db.from("ai_settings").select("*").eq("user_id",ownerId).maybeSingle();
+        let agentResult:Awaited<ReturnType<typeof runAgent>>|null=null;
+        if(!settings?.emergency_stop&&settings?.mode!=="manual"&&!conversation.human_takeover&&conversation.ai_enabled){
+          const day=new Date();day.setUTCHours(0,0,0,0);
+          const{count}=await db.from("ai_usage").select("id",{count:"exact",head:true}).eq("user_id",ownerId).gte("created_at",day.toISOString());
+          if((count||0)<(settings?.daily_request_limit||100)){
+            const{data:kb}=await db.from("knowledge_base").select("title,content,approved_price").eq("user_id",ownerId).eq("active",true).limit(30);
+            agentResult=await runAgent(body,(kb||[]).map(k=>`${k.title}: ${k.content}${k.approved_price==null?"":` | Approved price LKR ${k.approved_price}`}`).join("\n"),settings?.system_instructions);
+            await db.from("messages").update({ai_suggestion:agentResult.reply,metadata:{extraction:agentResult.customer}}).eq("id",saved.id);
+            await db.from("conversations").update({summary:agentResult.summary,customer_name:agentResult.customer.name||profileName,updated_at:new Date().toISOString()}).eq("id",conversation.id);
+            if(agentResult.usage)await db.from("ai_usage").insert({user_id:ownerId,provider:"gemini",model:agentResult.usage.model,input_tokens:agentResult.usage.inputTokens,output_tokens:agentResult.usage.outputTokens});
+            if(settings?.mode==="auto"&&process.env.WHATSAPP_ACCESS_TOKEN){const sent=await sendWhatsAppText(phone,agentResult.reply);await db.from("messages").insert({user_id:ownerId,conversation_id:conversation.id,external_message_id:sent.id,direction:"outbound",message_type:"text",body:agentResult.reply,status:"sent",metadata:{source:"ai-auto"}})}
+          }
+        }
+        const base=fallback(body);const result:Assessment={is_lead:agentResult?.isLead??base.is_lead,service:agentResult?.customer.requestedService||base.service,name:agentResult?.customer.name||null,business_name:agentResult?.customer.businessName||null,budget_lkr:agentResult?.customer.budget?Number(String(agentResult.customer.budget).replace(/[^0-9.]/g,""))||null:null,summary:agentResult?.summary||base.summary};
+        if (!result.is_lead) continue;
         const { data: existing, error: readError } = await db.from("whatsapp_leads")
           .select("id").eq("owner_id", ownerId).eq("phone", phone).maybeSingle();
         if (readError) return NextResponse.json({ error: "Database read failed" }, { status: 503 });
