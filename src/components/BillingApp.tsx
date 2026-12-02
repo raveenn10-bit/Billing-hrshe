@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { User } from "@supabase/supabase-js";
+import { supabase } from "@/lib/supabase";
 import {
   BarChart3, Check, ChevronDown, CircleDollarSign, Clock3, Download, FilePlus2,
   FileText, LayoutDashboard, Menu, Plus, Printer, ReceiptText, Save, Search,
@@ -22,6 +24,8 @@ const seedDocs: DocumentRecord[] = [
 export default function BillingApp() {
   const [active, setActive] = useState("dashboard");
   const [mobileMenu, setMobileMenu] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
   const [docs, setDocs] = useState<DocumentRecord[]>(seedDocs);
   const [customer, setCustomer] = useState("RD Computers");
   const [website, setWebsite] = useState("rdcomputers.lk");
@@ -76,6 +80,59 @@ export default function BillingApp() {
   const effectiveNumber = customNumber.trim() || nextNumber;
 
   const notify = (message: string) => { setToast(message); setTimeout(() => setToast(""), 2600); };
+  const loadCloudDocuments = async (currentUser: User) => {
+    const { data, error } = await supabase
+      .from("documents")
+      .select("document_number, customer_name, document_type, total, paid, status, issue_date, snapshot")
+      .order("created_at", { ascending: false });
+    if (error) { notify("Could not load cloud documents"); return; }
+    if (data?.length) {
+      const cloudDocs: DocumentRecord[] = data.map(row => ({
+        id: row.document_number,
+        customer: row.customer_name,
+        type: row.document_type as DocType,
+        total: Number(row.total),
+        paid: Number(row.paid),
+        status: row.status as Status,
+        date: row.issue_date,
+        snapshot: row.snapshot,
+      }));
+      setDocs(cloudDocs);
+      localStorage.setItem("harsh-apex-documents", JSON.stringify(cloudDocs));
+      return;
+    }
+    const localDocs: DocumentRecord[] = JSON.parse(localStorage.getItem("harsh-apex-documents") || "[]");
+    const migrateDocs = localDocs.length ? localDocs : docs;
+    if (migrateDocs.length) {
+      await supabase.from("documents").upsert(migrateDocs.map(document => ({
+        user_id: currentUser.id,
+        document_number: document.id,
+        customer_name: document.customer,
+        document_type: document.type,
+        total: document.total,
+        paid: document.paid,
+        status: document.status,
+        issue_date: document.date,
+        snapshot: document.snapshot || {},
+      })), { onConflict: "user_id,document_number" });
+    }
+  };
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      setUser(data.session?.user || null);
+      setAuthReady(true);
+    });
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user || null);
+      setAuthReady(true);
+    });
+    return () => listener.subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (user) loadCloudDocuments(user);
+  }, [user]);
   const updateItem = (id: number, field: keyof Item, value: string | number | boolean) => setItems(items.map(i => i.id === id ? { ...i, [field]: value } : i));
   const addItem = () => setItems([...items, { id: Date.now(), name: "New service", description: "", qty: 1, price: 0 }]);
   const handleLogo = (file?: File) => {
@@ -101,13 +158,29 @@ export default function BillingApp() {
     reader.readAsDataURL(file);
   };
 
-  const saveDocument = () => {
+  const saveDocument = async () => {
     const effectiveStatus: Status = paid >= total && total > 0 ? "Paid" : paid > 0 ? "Partially Paid" : status;
     const snapshot = { customer, website, email, phone, type, status: effectiveStatus, issueDate, dueDate, paid, advancePct, notes, items, installationDetails, serialDetails, softwareDetails, warrantyDetails, businessName, businessWebsite, businessPhone, businessEmail, signerName, signerTitle, brandMessage, terms };
     const record: DocumentRecord = { id: effectiveNumber, customer, type, total, paid, status: effectiveStatus, date: issueDate, snapshot };
     const updated = [record, ...docs.filter(document => document.id !== effectiveNumber)];
-    setDocs(updated); localStorage.setItem("harsh-apex-documents", JSON.stringify(updated));
-    notify("Document saved successfully");
+    setDocs(updated);
+    localStorage.setItem("harsh-apex-documents", JSON.stringify(updated));
+    if (user) {
+      const { error } = await supabase.from("documents").upsert({
+        user_id: user.id,
+        document_number: effectiveNumber,
+        customer_name: customer,
+        document_type: type,
+        total,
+        paid,
+        status: effectiveStatus,
+        issue_date: issueDate,
+        snapshot,
+      }, { onConflict: "user_id,document_number" });
+      notify(error ? "Saved locally - cloud sync failed" : "Saved securely to Supabase");
+    } else {
+      notify("Document saved locally");
+    }
   };
 
   const editDocument = (document: DocumentRecord) => {
@@ -191,6 +264,9 @@ export default function BillingApp() {
     ["documents", "Documents", ReceiptText], ["customers", "Customers", UsersRound], ["settings", "Settings", Settings]
   ] as const;
 
+  if (!authReady) return <div className="auth-loading"><div className="auth-spinner"/><p>Connecting securely...</p></div>;
+  if (!user) return <AuthScreen />;
+
   return (
     <div className="app-shell">
       {toast && <div className="toast"><Check size={18}/>{toast}</div>}
@@ -198,7 +274,7 @@ export default function BillingApp() {
         <div className="brand"><img src="/logo.webp" alt="Harsh Apex"/><div><strong>HARSH APEX</strong><span>BILLING STUDIO</span></div><button className="close-mobile" onClick={() => setMobileMenu(false)}><X/></button></div>
         <nav>{nav.map(([id, label, Icon]) => <button key={id} className={active === id ? "active" : ""} onClick={() => { setActive(id); setMobileMenu(false); }}><Icon size={19}/><span>{label}</span></button>)}</nav>
         <div className="sidebar-card"><div className="pulse-dot"/><strong>All systems ready</strong><span>Local auto-save enabled</span></div>
-        <div className="sidebar-user"><div className="avatar">CH</div><div><strong>Chamilka Harshan</strong><span>Administrator</span></div></div>
+        <div className="sidebar-user"><div className="avatar">CH</div><div><strong>{user.email?.split("@")[0] || "Administrator"}</strong><span>Cloud connected</span></div><button onClick={()=>supabase.auth.signOut()}>Sign out</button></div>
       </aside>
       <main>
         <header className="topbar"><button className="menu" onClick={() => setMobileMenu(true)}><Menu/></button><div><h1>{active === "create" ? "Document Studio" : active[0].toUpperCase() + active.slice(1)}</h1><p>Harsh Apex Digital Solutions</p></div><button className="primary" onClick={() => setActive("create")}><Plus size={18}/>New Document</button></header>
@@ -257,3 +333,23 @@ const InvoicePreview = forwardRef<HTMLDivElement,{data:any}>(({data},ref)=>{
   </div>
 });
 InvoicePreview.displayName="InvoicePreview";
+
+
+function AuthScreen(){
+  const [email,setEmail]=useState("");
+  const [password,setPassword]=useState("");
+  const [mode,setMode]=useState<"login"|"signup">("login");
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState("");
+  const submit=async(e:React.FormEvent)=>{
+    e.preventDefault();
+    setBusy(true);setMessage("");
+    const result=mode==="login"
+      ? await supabase.auth.signInWithPassword({email,password})
+      : await supabase.auth.signUp({email,password});
+    setBusy(false);
+    if(result.error){setMessage(result.error.message);return;}
+    if(mode==="signup"&&!result.data.session)setMessage("Account created. Check your email to confirm, then sign in.");
+  };
+  return <div className="auth-page"><div className="auth-brand"><img src="/logo.webp" alt="Harsh Apex"/><span>HARSH APEX</span><small>BILLING STUDIO</small></div><form className="auth-card" onSubmit={submit}><span className="eyebrow">SECURE CLOUD ACCESS</span><h1>{mode==="login"?"Welcome back":"Create your account"}</h1><p>Your invoices and quotations will sync securely across your devices.</p><label>Email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@email.com" required/></label><label>Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="Minimum 6 characters" minLength={6} required/></label>{message&&<div className="auth-message">{message}</div>}<button className="primary" disabled={busy}>{busy?"Please wait...":mode==="login"?"Sign in securely":"Create account"}</button><button type="button" className="auth-switch" onClick={()=>{setMode(mode==="login"?"signup":"login");setMessage("")}}>{mode==="login"?"New here? Create an account":"Already have an account? Sign in"}</button></form></div>
+}
