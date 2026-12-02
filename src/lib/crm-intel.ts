@@ -14,37 +14,35 @@ const BATCH_WAIT_MS = 90_000;   // let short bursts collect before analysing
 
 export async function getSettings(db: Db, owner: string) {
   const { data } = await db.from("ai_settings").select("*").eq("user_id", owner).maybeSingle();
-  return { analysis_enabled: true, conversation_analysis: true, lead_detection: true, customer_updates: true, quotation_drafts: true, voice_analysis: true, image_analysis: true, history_analysis: false, emergency_stop: false, daily_request_limit: 100, extraction_instructions: "", ...(data || {}) };
+  return { analysis_enabled: true, conversation_analysis: true, lead_detection: true, customer_updates: true, quotation_drafts: true, voice_analysis: true, image_analysis: true, history_analysis: false, emergency_stop: false, daily_request_limit: 100, daily_token_limit: 100000, extraction_instructions: "", ...(data || {}) };
 }
 type Settings = Awaited<ReturnType<typeof getSettings>>;
 const aiOn = (s: Settings) => s.analysis_enabled && !s.emergency_stop && Boolean(process.env.GEMINI_API_KEY);
 
 async function underLimit(db: Db, owner: string, s: Settings) {
   const day = new Date(); day.setUTCHours(0, 0, 0, 0);
-  const { count } = await db.from("ai_usage").select("id", { count: "exact", head: true }).eq("user_id", owner).gte("created_at", day.toISOString());
-  return (count || 0) < (s.daily_request_limit || 100);
+  const { data, count } = await db.from("ai_usage").select("input_tokens,output_tokens", { count: "exact" }).eq("user_id", owner).gte("created_at", day.toISOString());
+  const tokens = (data || []).reduce((n:any,x:any)=>n+(x.input_tokens||0)+(x.output_tokens||0),0);
+  return (count || 0) < (s.daily_request_limit || 100) && tokens < (Number(s.daily_token_limit) || 100000);
 }
 
-/** Gemini call with JSON output, retry on 429/5xx and usage logging. */
+/** Gemini call with JSON output. 429 pauses background work; it is never retry-looped. */
 export async function gemini(db: Db, owner: string, parts: Array<Record<string, unknown>>, maxTokens = 2048): Promise<any | null> {
   const model = MODEL();
-  for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
         method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY || "" },
         body: JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: { responseMimeType: "application/json", temperature: 0.1, maxOutputTokens: maxTokens } }),
         signal: AbortSignal.timeout(30000), cache: "no-store",
       });
-      if (res.status === 429 || res.status >= 500) { await new Promise(r => setTimeout(r, 1500 * (attempt + 1) ** 2)); continue; }
+      if (res.status === 429) { await db.from("ai_settings").update({ learning_paused: true, last_ai_error: "Gemini HTTP 429 – background work paused without retry" }).eq("user_id", owner); return null; }
       if (!res.ok) return null;
       const json: any = await res.json();
       const u = json.usageMetadata || {};
-      await db.from("ai_usage").insert({ user_id: owner, provider: "gemini", model, input_tokens: u.promptTokenCount || 0, output_tokens: u.candidatesTokenCount || 0 });
+      await db.from("ai_usage").insert({ user_id: owner, provider: "gemini", model, input_tokens: u.promptTokenCount || 0, output_tokens: u.candidatesTokenCount || 0, request_kind: "conversation_analysis", estimated_cost_usd: 0 });
       const text = (json.candidates?.[0]?.content?.parts || []).map((p: any) => p.text || "").join("").replace(/^```json\s*|```$/g, "").trim();
       return JSON.parse(text);
-    } catch { if (attempt === 2) return null; }
-  }
-  return null;
+    } catch { return null; }
 }
 
 /** Voice → transcript, image → short business-relevant description. Media itself is never stored. */
