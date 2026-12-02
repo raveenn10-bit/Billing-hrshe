@@ -41,6 +41,6 @@ The existing +94 number is shown Connected in Meta Business Suite, but that is n
 2. Verify Meta webhook callback.
 3. Subscribe to messages and test from an authorized WhatsApp testing recipient.
 4. Check Supabase public.whatsapp_leads for a web-design service inquiry. Confirm unrelated personal messages are not saved.
-5. Add a CRM leads screen later after end-to-end delivery is verified.
+5. Sign in to Billing Studio and open the new WhatsApp Leads tab to review, change statuses, open WhatsApp, and create quotations.
 
-Until the in-app CRM page is wired, inspect leads in the Supabase Table Editor. No real WhatsApp messages are accessible until Meta production access/Coexistence are configured.
+The new in-app CRM tab lists leads after the webhook and database are connected. You can also inspect them in the Supabase Table Editor. No real WhatsApp messages are accessible until Meta production access/Coexistence are configured.
