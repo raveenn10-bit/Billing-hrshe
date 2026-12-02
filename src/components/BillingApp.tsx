@@ -15,6 +15,7 @@ type DocType = "Quotation" | "Advance Payment Invoice" | "Full Payment Invoice" 
 type Status = "Pending" | "Partially Paid" | "Paid" | "Unpaid" | "Overdue";
 type Item = { id: number; name: string; description: string; qty: number; price: number; free?: boolean };
 type DocumentRecord = { id: string; customer: string; type: DocType; total: number; paid: number; status: Status; date: string; snapshot?: any };
+type CustomerRecord = { id: string; name: string; businessName: string; phone: string; email: string; website: string; address: string; notes: string; updatedAt?: string };
 
 const money = (value: number) => new Intl.NumberFormat("en-LK", { maximumFractionDigits: 0 }).format(value || 0);
 const today = new Date().toISOString().slice(0, 10);
@@ -29,6 +30,10 @@ export default function BillingApp() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [docs, setDocs] = useState<DocumentRecord[]>(seedDocs);
+  const [customers, setCustomers] = useState<CustomerRecord[]>([]);
+  const [customerSearch, setCustomerSearch] = useState("");
+  const [customerSaving, setCustomerSaving] = useState(false);
+  const [customerDraft, setCustomerDraft] = useState<CustomerRecord>({ id: "", name: "", businessName: "", phone: "", email: "", website: "", address: "", notes: "" });
   const [customer, setCustomer] = useState("RD Computers");
   const [website, setWebsite] = useState("rdcomputers.lk");
   const [email, setEmail] = useState("");
@@ -95,6 +100,21 @@ export default function BillingApp() {
       setBrandMessage(savedSettings.brandMessage || brandMessage);
       setTerms(savedSettings.terms || terms);
     }
+    const { data: customerRows } = await supabase
+      .from("customers")
+      .select("id, name, business_name, phone, email, website, address, notes, updated_at")
+      .order("updated_at", { ascending: false });
+    if (customerRows) setCustomers(customerRows.map(row => ({
+      id: row.id,
+      name: row.name,
+      businessName: row.business_name,
+      phone: row.phone,
+      email: row.email,
+      website: row.website,
+      address: row.address,
+      notes: row.notes,
+      updatedAt: row.updated_at,
+    })));
     const { data, error } = await supabase
       .from("documents")
       .select("document_number, customer_name, document_type, total, paid, status, issue_date, snapshot")
@@ -172,6 +192,40 @@ export default function BillingApp() {
     reader.readAsDataURL(file);
   };
 
+  const saveCustomer = async () => {
+    if (!user || !customerDraft.name.trim()) { notify("Customer name is required"); return; }
+    setCustomerSaving(true);
+    const payload = {
+      user_id: user.id,
+      name: customerDraft.name.trim(),
+      business_name: customerDraft.businessName.trim(),
+      phone: customerDraft.phone.trim(),
+      email: customerDraft.email.trim(),
+      website: customerDraft.website.trim(),
+      address: customerDraft.address.trim(),
+      notes: customerDraft.notes.trim(),
+    };
+    const query = customerDraft.id
+      ? supabase.from("customers").update(payload).eq("id", customerDraft.id).select("id, name, business_name, phone, email, website, address, notes, updated_at").single()
+      : supabase.from("customers").upsert(payload, { onConflict: "user_id,name" }).select("id, name, business_name, phone, email, website, address, notes, updated_at").single();
+    const { data, error } = await query;
+    setCustomerSaving(false);
+    if (error || !data) { notify(error?.message || "Customer could not be saved"); return; }
+    const saved: CustomerRecord = { id: data.id, name: data.name, businessName: data.business_name, phone: data.phone, email: data.email, website: data.website, address: data.address, notes: data.notes, updatedAt: data.updated_at };
+    setCustomers(current => [saved, ...current.filter(item => item.id !== saved.id && item.name !== saved.name)]);
+    setCustomerDraft({ id: "", name: "", businessName: "", phone: "", email: "", website: "", address: "", notes: "" });
+    notify("Customer saved securely");
+  };
+
+  const useCustomer = (saved: CustomerRecord) => {
+    setCustomer(saved.businessName || saved.name);
+    setWebsite(saved.website);
+    setEmail(saved.email);
+    setPhone(saved.phone);
+    setActive("create");
+    notify("Customer added to document");
+  };
+
   const saveBusinessSettings = async () => {
     if (!user) return;
     const settings = { businessName, businessWebsite, businessPhone, businessEmail, signerName, signerTitle, brandMessage, terms };
@@ -198,7 +252,21 @@ export default function BillingApp() {
         issue_date: issueDate,
         snapshot,
       }, { onConflict: "user_id,document_number" });
-      notify(error ? "Saved locally - cloud sync failed" : "Saved securely to Supabase");
+      if (!error && customer.trim()) {
+        const { data: savedCustomer } = await supabase.from("customers").upsert({
+          user_id: user.id,
+          name: customer.trim(),
+          business_name: customer.trim(),
+          phone: phone.trim(),
+          email: email.trim(),
+          website: website.trim(),
+        }, { onConflict: "user_id,name" }).select("id, name, business_name, phone, email, website, address, notes, updated_at").single();
+        if (savedCustomer) {
+          const synced: CustomerRecord = { id: savedCustomer.id, name: savedCustomer.name, businessName: savedCustomer.business_name, phone: savedCustomer.phone, email: savedCustomer.email, website: savedCustomer.website, address: savedCustomer.address, notes: savedCustomer.notes, updatedAt: savedCustomer.updated_at };
+          setCustomers(current => [synced, ...current.filter(item => item.id !== synced.id && item.name !== synced.name)]);
+        }
+      }
+      notify(error ? "Saved locally - cloud sync failed" : "Document and customer saved to cloud");
     } else {
       notify("Document saved locally");
     }
@@ -236,34 +304,47 @@ export default function BillingApp() {
   };
 
   const downloadPdf = async () => {
-    if (!invoiceRef.current) return;
+    const element = invoiceRef.current;
+    if (!element) return;
     setSaving(true);
+    const previousStyle = {
+      transform: element.style.transform,
+      translate: element.style.translate,
+      margin: element.style.margin,
+      width: element.style.width,
+      height: element.style.height,
+      minHeight: element.style.minHeight,
+    };
     try {
+      Object.assign(element.style, { transform: "none", translate: "none", margin: "0", width: "794px", height: "1123px", minHeight: "1123px" });
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
       const html2canvas = (await import("html2canvas")).default;
       const { jsPDF } = await import("jspdf");
-      const canvas = await html2canvas(invoiceRef.current, {
-        scale: window.innerWidth < 600 ? 1.5 : 2,
+      const canvas = await html2canvas(element, {
+        scale: 2,
         useCORS: true,
         backgroundColor: "#ffffff",
         logging: false,
         width: 794,
         height: 1123,
-        windowWidth: 1200
+        windowWidth: 1200,
+        scrollX: 0,
+        scrollY: 0,
+        onclone: clonedDocument => {
+          const clonedInvoice = clonedDocument.querySelector(".invoice") as HTMLElement | null;
+          if (clonedInvoice) Object.assign(clonedInvoice.style, { transform: "none", translate: "none", margin: "0", width: "794px", height: "1123px", minHeight: "1123px" });
+        },
       });
-      const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
-      const pageWidth = 210;
-      const pageHeight = 297;
-      let imageWidth = pageWidth;
-      let imageHeight = canvas.height * imageWidth / canvas.width;
-      if (imageHeight > pageHeight) {
-        imageHeight = pageHeight;
-        imageWidth = canvas.width * imageHeight / canvas.height;
-      }
-      const x = (pageWidth - imageWidth) / 2;
-      pdf.addImage(canvas.toDataURL("image/jpeg", 0.92), "JPEG", x, 0, imageWidth, imageHeight, undefined, "FAST");
+      const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true, putOnlyUsedFonts: true });
+      pdf.addImage(canvas.toDataURL("image/jpeg", 0.96), "JPEG", 0, 0, 210, 297, undefined, "FAST");
       pdf.save(`${effectiveNumber}-${customer.replace(/\s+/g, "-")}-A4.pdf`);
-      notify("A4 PDF downloaded");
-    } finally { setSaving(false); }
+      notify("Exact A4 PDF downloaded");
+    } catch {
+      notify("PDF download failed - please try again");
+    } finally {
+      Object.assign(element.style, previousStyle);
+      setSaving(false);
+    }
   };
 
   const downloadPng = async () => {
@@ -307,6 +388,7 @@ export default function BillingApp() {
             <Stat icon={WalletCards} label="Payments received" value={`LKR ${money(docs.reduce((s,d)=>s+d.paid,0))}`} hint="Recorded payments" tone="green"/>
             <Stat icon={Clock3} label="Outstanding" value={`LKR ${money(docs.reduce((s,d)=>s+Math.max(d.total-d.paid,0),0))}`} hint="Pending collection" tone="amber"/>
             <Stat icon={FileText} label="Documents" value={String(docs.length)} hint="Invoices & quotations" tone="purple"/>
+            <Stat icon={UsersRound} label="Customers" value={String(customers.length)} hint="Saved contacts" tone="cyan"/>
           </div>
           <div className="grid-two"><div className="panel"><PanelTitle title="Recent documents" sub="Your latest billing activity"/><DocumentTable docs={docs.slice(0,5)} onEdit={editDocument}/></div><div className="panel quick"><PanelTitle title="Quick actions" sub="Start your most common tasks"/><button onClick={()=>{setType("Quotation");setActive("create")}}><span><FileText/></span><div><strong>New quotation</strong><small>Prepare a project estimate</small></div></button><button onClick={()=>{setType("Advance Payment Invoice");setActive("create")}}><span><ReceiptText/></span><div><strong>Advance invoice</strong><small>Request an upfront payment</small></div></button><button onClick={()=>setActive("customers")}><span><UserRound/></span><div><strong>Add customer</strong><small>Save new client details</small></div></button></div></div>
         </section>}
@@ -324,7 +406,7 @@ export default function BillingApp() {
         </section>}
 
         {active === "documents" && <section className="page"><div className="panel"><PanelTitle title="All documents" sub="Invoices, quotations and receipts saved on this device"/><div className="search"><Search size={18}/><input placeholder="Search documents..."/></div><DocumentTable docs={docs} onEdit={editDocument}/></div></section>}
-        {active === "customers" && <EmptyPage icon={UsersRound} title="Customer directory" text="Customer profiles are created automatically when you save documents." action={()=>setActive("create")}/>} 
+        {active === "customers" && <CustomerDirectory customers={customers} search={customerSearch} onSearch={setCustomerSearch} draft={customerDraft} onDraft={setCustomerDraft} onSave={saveCustomer} onEdit={setCustomerDraft} onUse={useCustomer} saving={customerSaving}/>} 
         {active === "settings" && <section className="page settings-page"><div className="panel settings-panel"><PanelTitle title="Business settings" sub="Default company information securely synced to every device"/><div className="settings-grid"><Field label="Business name"><input value={businessName} onChange={e=>setBusinessName(e.target.value)}/></Field><Field label="Website"><input value={businessWebsite} onChange={e=>setBusinessWebsite(e.target.value)}/></Field><Field label="Phone"><input value={businessPhone} onChange={e=>setBusinessPhone(e.target.value)}/></Field><Field label="Email"><input type="email" value={businessEmail} onChange={e=>setBusinessEmail(e.target.value)}/></Field></div><button className="primary" onClick={saveBusinessSettings}>Save settings to cloud</button></div><AccountSecurity notify={notify}/></section>}
       </main>
     </div>
@@ -336,6 +418,31 @@ function PanelTitle({title,sub}:{title:string,sub:string}){return <div className
 function FormSection({title,children}:{title:string,children:React.ReactNode}){return <div className="form-section"><h3>{title}</h3>{children}</div>}
 function Field({label,children}:{label:string,children:React.ReactNode}){return <label className="field"><span>{label}</span>{children}</label>}
 function DocumentTable({docs,onEdit}:{docs:DocumentRecord[];onEdit:(document:DocumentRecord)=>void}){return <div className="table-wrap"><table><thead><tr><th>Document</th><th>Customer</th><th>Total</th><th>Status</th><th>Date</th><th>Action</th></tr></thead><tbody>{docs.map(d=><tr key={d.id}><td><strong>{d.id}</strong><small>{d.type}</small></td><td>{d.customer}</td><td>LKR {money(d.total)}</td><td><span className={`badge ${d.status.toLowerCase().replace(" ","-")}`}>{d.status}</span></td><td>{d.date}</td><td><button className="edit-action" onClick={()=>onEdit(d)}>Edit</button></td></tr>)}</tbody></table></div>}
+function CustomerDirectory({customers,search,onSearch,draft,onDraft,onSave,onEdit,onUse,saving}:{customers:CustomerRecord[];search:string;onSearch:(value:string)=>void;draft:CustomerRecord;onDraft:React.Dispatch<React.SetStateAction<CustomerRecord>>;onSave:()=>void;onEdit:(customer:CustomerRecord)=>void;onUse:(customer:CustomerRecord)=>void;saving:boolean}){
+  const filtered=customers.filter(item=>[item.name,item.businessName,item.phone,item.email].join(" ").toLowerCase().includes(search.toLowerCase()));
+  return <section className="page customer-page">
+    <div className="customer-heading"><div><span className="eyebrow">CUSTOMER CRM</span><h2>Customer directory</h2><p>Save customer details once and reuse them in every invoice or quotation.</p></div><span className="customer-count">{customers.length} customers</span></div>
+    <div className="customer-layout">
+      <form className="panel customer-form" onSubmit={e=>{e.preventDefault();onSave()}}>
+        <PanelTitle title={draft.id?"Edit customer":"Add new customer"} sub="Contact and billing information"/>
+        <div className="settings-grid">
+          <Field label="Contact name"><input value={draft.name} onChange={e=>onDraft(current=>({...current,name:e.target.value}))} placeholder="Customer name" required/></Field>
+          <Field label="Business / Company"><input value={draft.businessName} onChange={e=>onDraft(current=>({...current,businessName:e.target.value}))} placeholder="Company name"/></Field>
+          <Field label="Phone / WhatsApp"><input value={draft.phone} onChange={e=>onDraft(current=>({...current,phone:e.target.value}))} placeholder="07X XXX XXXX"/></Field>
+          <Field label="Email"><input type="email" value={draft.email} onChange={e=>onDraft(current=>({...current,email:e.target.value}))} placeholder="client@email.com"/></Field>
+          <Field label="Website"><input value={draft.website} onChange={e=>onDraft(current=>({...current,website:e.target.value}))} placeholder="example.lk"/></Field>
+          <Field label="Address"><input value={draft.address} onChange={e=>onDraft(current=>({...current,address:e.target.value}))} placeholder="Customer address"/></Field>
+        </div>
+        <Field label="Notes"><textarea value={draft.notes} onChange={e=>onDraft(current=>({...current,notes:e.target.value}))} placeholder="Project notes, preferences or payment information"/></Field>
+        <div className="customer-form-actions"><button className="primary" disabled={saving}><Save size={16}/>{saving?"Saving...":draft.id?"Update customer":"Save customer"}</button>{draft.id&&<button type="button" className="secondary" onClick={()=>onDraft({id:"",name:"",businessName:"",phone:"",email:"",website:"",address:"",notes:""})}>Cancel</button>}</div>
+      </form>
+      <div className="panel customer-list-panel">
+        <div className="customer-list-head"><div><h3>Saved customers</h3><p>Select a customer to start a document quickly.</p></div><label className="search"><Search size={16}/><input value={search} onChange={e=>onSearch(e.target.value)} placeholder="Search customers..."/></label></div>
+        <div className="customer-cards">{filtered.length?filtered.map(item=><article className="customer-card" key={item.id}><div className="customer-avatar">{(item.businessName||item.name).slice(0,2).toUpperCase()}</div><div className="customer-info"><strong>{item.businessName||item.name}</strong><span>{item.name}</span><small>{item.phone||"No phone"}{item.email?` · ${item.email}`:""}</small></div><div className="customer-actions"><button className="secondary" onClick={()=>onEdit(item)}>Edit</button><button className="primary" onClick={()=>onUse(item)}>Use in invoice</button></div></article>):<div className="customer-empty"><UsersRound/><strong>No customers found</strong><span>Add your first customer using the form.</span></div>}</div>
+      </div>
+    </div>
+  </section>
+}
 function EmptyPage({icon:Icon,title,text,action}:{icon:any,title:string,text:string,action:()=>void}){return <section className="page empty"><span><Icon/></span><h2>{title}</h2><p>{text}</p><button className="primary" onClick={action}><Plus/>Create document</button></section>}
 
 import { forwardRef } from "react";
