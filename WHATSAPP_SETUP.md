@@ -1,0 +1,46 @@
+# WhatsApp CRM Webhook Setup
+
+This branch adds a webhook and a new lead table. It does not automatically connect your WhatsApp Business app. Existing invoices and customers are not modified.
+
+## 1. Database
+
+Run the SQL in supabase/migrations/20261202_whatsapp_leads.sql in your EXISTING Supabase project's SQL editor.
+
+## 2. Required server-side environment variables
+
+Configure in your deployment settings (Vercel recommended), then redeploy:
+
+- WHATSAPP_VERIFY_TOKEN: generate your own long random secret and use exactly the same value in Meta's Verify token input.
+- META_APP_SECRET: from Meta App Settings > Basic (different from API Access Token).
+- WHATSAPP_PHONE_NUMBER_ID: test phone number ID for sandbox testing. Replace with the verified real phone number ID only after safe Cloud API / Coexistence onboarding.
+- SUPABASE_SERVICE_ROLE_KEY: existing Supabase project's secret service role key.
+- CRM_OWNER_USER_ID: Supabase Auth > Users > owner's UUID.
+- NEXT_PUBLIC_SUPABASE_URL: already configured for Billing Studio.
+- Optional GEMINI_API_KEY and GEMINI_MODEL: enable AI-based Sinhala / Singlish / English lead classification (default model: gemini-2.5-flash). Without working Gemini credentials the system only accepts clear keyword-based inquiries.
+
+Never put META_APP_SECRET, service role key, verification token, AI key, or API Access Token into NEXT_PUBLIC_ variables, Git commits, or screenshots.
+
+## 3. Meta Configure Webhooks
+
+After deploying the feature to an HTTPS domain, set:
+
+Callback URL: https://YOUR_DEPLOYED_DOMAIN/api/whatsapp/webhook
+Verify token: the WHATSAPP_VERIFY_TOKEN value
+
+Leave client certificate off unless mTLS is explicitly configured. Click Verify and save, subscribe to messages, and connect the WhatsApp Business Account to the app. Configure the app for production/publish if Meta requires it to deliver real webhooks.
+
+The endpoint handles GET hub.challenge verification and validates the raw incoming POST body using X-Hub-Signature-256 HMAC and META_APP_SECRET. It only ingests text messages for WHATSAPP_PHONE_NUMBER_ID and only creates/updates leads for qualifying inquiries. It does not send replies or create invoices.
+
+## 4. Existing WhatsApp Business App
+
+The existing +94 number is shown Connected in Meta Business Suite, but that is not proof that Cloud API and the phone app are configured for Coexistence. Do NOT use the generic register / migration option on your current number without verifying eligibility. Use an official supported Embedded Signup Coexistence route / provider when you must retain the phone app. Test number data will not come from the real phone.
+
+## 5. Verify
+
+1. Deploy branch and run SQL migration.
+2. Verify Meta webhook callback.
+3. Subscribe to messages and test from an authorized WhatsApp testing recipient.
+4. Check Supabase public.whatsapp_leads for a web-design service inquiry. Confirm unrelated personal messages are not saved.
+5. Sign in to Billing Studio and open the new WhatsApp Leads tab to review, change statuses, open WhatsApp, and create quotations.
+
+The new in-app CRM tab lists leads after the webhook and database are connected. You can also inspect them in the Supabase Table Editor. No real WhatsApp messages are accessible until Meta production access/Coexistence are configured.
