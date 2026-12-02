@@ -96,7 +96,10 @@ async function geminiCandidates(db: Db, owner: string, queueId: string, messages
 }
 
 export async function processLearningQueue(db: Db, owner: string, queueId?: string) {
-  const budget = await backgroundBudget(db, owner); if (!budget.allowed) return { ok: false, reason: "Background quota protection or pause is active" };
+  const budget = await backgroundBudget(db, owner);
+  // Local extraction is free and must keep working after the Gemini budget is exhausted.
+  // Only the optional geminiCandidates() step is quota-gated below.
+  if (budget.settings.emergency_stop || budget.settings.learning_paused) return { ok: false, reason: "Learning is paused" };
   let q = db.from("knowledge_learning_queue").select("*").eq("user_id", owner).in("status", ["queued","processing"]);
   if (queueId) q = q.eq("id", queueId); const { data: job } = await q.order("created_at").limit(1).maybeSingle(); if (!job) return { ok: true, skipped: "no queued learning" };
   await db.from("knowledge_learning_queue").update({ status: "processing", updated_at: new Date().toISOString() }).eq("id", job.id);
@@ -110,11 +113,11 @@ export async function processLearningQueue(db: Db, owner: string, queueId?: stri
   for (const m of messages) { const h = sha(norm(m.body || "")); const { data: seen } = await db.from("knowledge_candidates").select("id").eq("user_id", owner).contains("source_message_ids", [m.id]).limit(1).maybeSingle(); if (!seen && !unseen.some(x => sha(norm(x.body || "")) === h)) unseen.push(m); if (unseen.length >= 40) break; }
   let local = 0;
   for (const m of unseen) for (const c of localCandidates(m)) { await saveCandidate(db, owner, job.id, c); local++; }
-  let ai = 0; if (unseen.length && local < 3) ai = await geminiCandidates(db, owner, job.id, unseen);
+  let ai = 0; if (budget.allowed && unseen.length && local < 3) ai = await geminiCandidates(db, owner, job.id, unseen);
   const done = unseen.length < 40 || job.source_type === "txt_import";
   await db.from("knowledge_learning_queue").update({ status: done ? "completed" : "queued", processed_count: Number(job.processed_count || 0) + unseen.length, total_count: Math.max(Number(job.total_count || 0), messages.length), updated_at: new Date().toISOString() }).eq("id", job.id);
   await db.from("ai_settings").update({ last_learning_at: new Date().toISOString(), last_ai_error: null }).eq("user_id", owner);
-  return { ok: true, queueId: job.id, processed: unseen.length, localCandidates: local, aiCandidates: ai, completed: done };
+  return { ok: true, queueId: job.id, processed: unseen.length, localCandidates: local, aiCandidates: ai, geminiSkipped: !budget.allowed, completed: done };
 }
 
 export async function enqueueContinuousLearning(db: Db, owner: string) {
