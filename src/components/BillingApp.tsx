@@ -65,6 +65,7 @@ export default function BillingApp() {
     if (savedSignature) setSignature(savedSignature);
     const savedLogo = localStorage.getItem("harsh-apex-custom-logo");
     if (savedLogo) setCustomLogo(savedLogo);
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => undefined);
   }, []);
 
   const total = useMemo(() => items.reduce((sum, item) => sum + item.qty * item.price, 0), [items]);
@@ -140,6 +141,37 @@ export default function BillingApp() {
     notify("Document loaded for editing");
   };
 
+  const downloadPdf = async () => {
+    if (!invoiceRef.current) return;
+    setSaving(true);
+    try {
+      const html2canvas = (await import("html2canvas")).default;
+      const { jsPDF } = await import("jspdf");
+      const canvas = await html2canvas(invoiceRef.current, {
+        scale: window.innerWidth < 600 ? 1.5 : 2,
+        useCORS: true,
+        backgroundColor: "#ffffff",
+        logging: false,
+        width: 794,
+        height: 1123,
+        windowWidth: 1200
+      });
+      const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
+      const pageWidth = 210;
+      const pageHeight = 297;
+      let imageWidth = pageWidth;
+      let imageHeight = canvas.height * imageWidth / canvas.width;
+      if (imageHeight > pageHeight) {
+        imageHeight = pageHeight;
+        imageWidth = canvas.width * imageHeight / canvas.height;
+      }
+      const x = (pageWidth - imageWidth) / 2;
+      pdf.addImage(canvas.toDataURL("image/jpeg", 0.92), "JPEG", x, 0, imageWidth, imageHeight, undefined, "FAST");
+      pdf.save(`${effectiveNumber}-${customer.replace(/\s+/g, "-")}-A4.pdf`);
+      notify("A4 PDF downloaded");
+    } finally { setSaving(false); }
+  };
+
   const downloadPng = async () => {
     if (!invoiceRef.current) return;
     setSaving(true);
@@ -183,7 +215,7 @@ export default function BillingApp() {
         </section>}
 
         {active === "create" && <section className="page create-page">
-          <div className="studio-toolbar"><div><span className="eyebrow">LIVE DOCUMENT BUILDER</span><h2>Create a polished document</h2></div><div><button className="secondary" onClick={saveDocument}><Save size={17}/>Save</button><button className="secondary" onClick={()=>window.print()}><Printer size={17}/>Illustrator PDF</button><button className="primary" onClick={downloadPng} disabled={saving}><Download size={17}/>{saving ? "Generating..." : "Photoshop PNG"}</button></div></div><div className="export-note"><strong>Illustrator PDF:</strong> click and choose Save as PDF. Text and vector layout stay sharp. <strong>Photoshop PNG:</strong> downloads a high-resolution 3x image.</div>
+          <div className="studio-toolbar"><div><span className="eyebrow">LIVE DOCUMENT BUILDER</span><h2>Create a polished document</h2></div><div><button className="secondary" onClick={saveDocument}><Save size={17}/>Save</button><button className="primary" onClick={downloadPdf} disabled={saving}><Download size={17}/>{saving ? "Generating..." : "Download A4 PDF"}</button><button className="secondary" onClick={downloadPng} disabled={saving}><Download size={17}/>PNG</button></div></div><div className="export-note"><strong>A4 PDF:</strong> direct mobile download in standard 210 × 297 mm invoice size. <strong>PNG:</strong> optional high-resolution image export.</div>
           <div className="builder-layout"><div className="form-panel">
             <FormSection title="Document details"><div className="field-grid"><Field label="Document type"><select value={type} onChange={e=>setType(e.target.value as DocType)}><option>Quotation</option><option>Advance Payment Invoice</option><option>Full Payment Invoice</option><option>Payment Receipt</option></select></Field><Field label="Payment status"><select value={status} onChange={e=>setStatus(e.target.value as Status)}><option>Pending</option><option>Partially Paid</option><option>Paid</option><option>Unpaid</option><option>Overdue</option></select></Field><Field label="Issue date"><input type="date" value={issueDate} onChange={e=>setIssueDate(e.target.value)}/></Field><Field label="Due date"><input type="date" value={dueDate} onChange={e=>setDueDate(e.target.value)}/></Field><Field label="Custom document number"><input value={customNumber} onChange={e=>setCustomNumber(e.target.value)} placeholder={nextNumber}/></Field></div></FormSection>
             <FormSection title="PDF branding & company"><div className="field-grid"><Field label="Business name"><input value={businessName} onChange={e=>setBusinessName(e.target.value)}/></Field><Field label="Website"><input value={businessWebsite} onChange={e=>setBusinessWebsite(e.target.value)}/></Field><Field label="Phone"><input value={businessPhone} onChange={e=>setBusinessPhone(e.target.value)}/></Field><Field label="Email"><input value={businessEmail} onChange={e=>setBusinessEmail(e.target.value)}/></Field><Field label="Signer name"><input value={signerName} onChange={e=>setSignerName(e.target.value)}/></Field><Field label="Signer title"><input value={signerTitle} onChange={e=>setSignerTitle(e.target.value)}/></Field></div><Field label="Header message"><textarea value={brandMessage} onChange={e=>setBrandMessage(e.target.value)}/></Field><Field label="Terms & conditions - one item per line"><textarea value={terms} onChange={e=>setTerms(e.target.value)}/></Field><div className="signature-upload"><label><span>PDF LOGO</span><input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>handleLogo(e.target.files?.[0])}/></label>{customLogo&&<div><img src={customLogo} alt="Uploaded logo"/><button type="button" onClick={()=>{setCustomLogo("");localStorage.removeItem("harsh-apex-custom-logo")}}>Use default</button></div>}</div></FormSection>
