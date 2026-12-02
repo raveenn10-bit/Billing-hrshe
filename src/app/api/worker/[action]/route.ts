@@ -26,6 +26,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ act
     const db = getSupabaseAdmin();
     if (action === "sync") return NextResponse.json(await sync(db, ownerId, body));
     if (action === "inbound") return NextResponse.json(await inbound(db, ownerId, body));
+    if (action === "attachment") {
+      const { data } = await db.from("messages").select("attachment,attachment_name").eq("id", String(body.id)).eq("user_id", ownerId).eq("status", "sending").maybeSingle();
+      return NextResponse.json({ base64: data?.attachment || null, filename: data?.attachment_name || "document.pdf" });
+    }
     if (action === "ack") return NextResponse.json(await ack(db, ownerId, body));
     return NextResponse.json({ error: "Unknown action" }, { status: 404 });
   } catch (error) {
@@ -43,11 +47,11 @@ async function sync(db: Db, ownerId: string, body: any) {
     last_seen_at: new Date().toISOString(), updated_at: new Date().toISOString(),
     ...(row?.command ? { command: null, command_phone: null } : {}),
   }, { onConflict: "user_id" });
-  let outbox: Array<{ id: string; body: string; wa_id: string; jid: string | null }> = [];
+  let outbox: Array<{ id: string; body: string; wa_id: string; jid: string | null; attachmentName: string | null }> = [];
   if (status === "connected") {
-    const { data } = await db.from("messages").select("id,body,conversations(wa_id,wa_jid)")
+    const { data } = await db.from("messages").select("id,body,attachment_name,conversations(wa_id,wa_jid)")
       .eq("user_id", ownerId).eq("channel", "baileys").eq("direction", "outbound").eq("status", "queued").order("created_at").limit(10);
-    outbox = (data || []).map((m: any) => ({ id: m.id, body: m.body, wa_id: m.conversations?.wa_id, jid: m.conversations?.wa_jid || null }));
+    outbox = (data || []).map((m: any) => ({ id: m.id, body: m.body, wa_id: m.conversations?.wa_id, jid: m.conversations?.wa_jid || null, attachmentName: m.attachment_name || null }));
     if (outbox.length) await db.from("messages").update({ status: "sending" }).in("id", outbox.map(m => m.id));
   }
   if (!row?.command) await runPending(db, ownerId, 2).catch(e => console.error("runPending", e)); // batched background analysis
@@ -56,10 +60,18 @@ async function sync(db: Db, ownerId: string, body: any) {
 
 async function ack(db: Db, ownerId: string, body: any) {
   if (typeof body.id !== "string") return { ok: false };
-  const update: Record<string, unknown> = { status: body.ok ? "sent" : "failed" };
+  const update: Record<string, unknown> = { status: body.ok ? "sent" : "failed", ...(body.ok ? { attachment: null } : {}) }; // PDF removed once delivered
   if (body.ok && typeof body.externalId === "string") update.external_message_id = `bl_${body.externalId}`;
   if (!body.ok) update.metadata = { source: "admin-approved", error: clip(body.error, 200) };
   await db.from("messages").update(update).eq("id", body.id).eq("user_id", ownerId);
+  if (body.ok) {
+    const { data: m } = await db.from("messages").select("metadata,conversation_id").eq("id", body.id).single();
+    const draftId = m?.metadata?.quotationDraftId;
+    if (draftId) {
+      const { data: d } = await db.from("quotation_drafts").update({ status: "sent", updated_at: new Date().toISOString() }).eq("id", draftId).eq("user_id", ownerId).select("profile_id").single();
+      if (d) await db.from("crm_profiles").update({ stage: "Quotation sent" }).eq("id", d.profile_id).in("stage", ["New inquiry", "Requirements collecting", "Quotation ready"]);
+    }
+  }
   if (body.ok) await db.from("activity_logs").insert({ user_id: ownerId, action: "whatsapp_qr_reply_sent", details: { messageId: body.id } });
   return { ok: true };
 }

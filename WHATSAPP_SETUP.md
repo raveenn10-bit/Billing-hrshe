@@ -73,6 +73,8 @@ The existing Meta AI Agent keeps replying to customers. This system **never send
 3. **AI Control Center**: toggles, daily limit, extraction instructions, follow-ups, worker heartbeat, Gemini test.
 4. **Conversation Analysis**: per-customer summary, extracted fields with confidence + source messages, requirements checklist, stage (financial stages need approval), quotation drafts with versions → Approve → Open A4/PDF → Share via WhatsApp (manual) → Convert to invoice.
 
+Quotation accuracy: prices are taken from the exact chat words and computed in code (`src/lib/crm-money.ts`, `src/lib/quote-math.ts`); the latest mutually agreed price wins; unknown prices are never 0/FREE; amount paid stays 0 unless an admin verifies a payment. Run `20261205_quotation_accuracy.sql`. After pulling, run `./wa.sh update` on the tablet (session is kept) so the worker can send approved PDFs.
+
 Cost control: messages are batched (≈90 s) and analysed incrementally from a cached summary; acknowledgements ("ok", "thanks") skip AI; media is transcribed/described once and discarded; per-day request limit; retry on 429/5xx.
 No worker change or re-pairing is required. Test: `npx tsx scripts/test-crm.ts`.
 

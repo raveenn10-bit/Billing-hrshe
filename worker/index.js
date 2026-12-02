@@ -48,7 +48,13 @@ async function deliver(item) {
   try {
     if (!sock || status !== "connected") throw new Error("WhatsApp not connected");
     const jid = item.jid || `${item.wa_id}@s.whatsapp.net`;
-    const sent = await sock.sendMessage(jid, { text: item.body });
+    let content = { text: item.body };
+    if (item.attachmentName) {
+      const att = await api("attachment", { id: item.id });
+      if (!att.base64) throw new Error("attachment missing");
+      content = { document: Buffer.from(att.base64, "base64"), mimetype: "application/pdf", fileName: att.filename, caption: item.body };
+    }
+    const sent = await sock.sendMessage(jid, content);
     await api("ack", { id: item.id, ok: true, externalId: sent?.key?.id || null });
     log("[send] delivered", item.id);
   } catch (e) {

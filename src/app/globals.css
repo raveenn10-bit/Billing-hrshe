@@ -103,3 +103,6 @@
 .kb-row input,.kb-row select,.kb-row textarea{padding:8px;border:1px solid var(--line);border-radius:8px;font:inherit}
 .spin{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
 @media (max-width:860px){.ca-shell{grid-template-columns:1fr}.ca-list{position:static;max-height:320px}.kb-row{grid-template-columns:1fr}.field-table th{width:110px}}
+.warn-row{display:flex;gap:6px;align-items:center;padding:8px 10px;margin:6px 0;border-radius:9px;background:#fffbeb;color:#92400e;font-size:13px}
+.quote-totals label{display:flex;gap:6px;align-items:center}.quote-totals input.pct{width:64px;padding:4px;border:1px solid var(--line);border-radius:6px}
+.ai-note{background:#fffbeb;border-color:#fde68a}

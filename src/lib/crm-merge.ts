@@ -5,7 +5,9 @@ export const CATEGORIES = ["Website Development", "E-commerce", "POS Systems", "
 export const STAGES = ["New inquiry", "Requirements collecting", "Quotation ready", "Quotation sent", "Negotiating", "Confirmed", "Advance paid", "Project started", "Completed", "Lost"] as const;
 /** Stages the AI may set on its own. Everything else (financial / commitment) needs manual approval. */
 export const AUTO_STAGES = ["New inquiry", "Requirements collecting", "Quotation ready", "Negotiating"];
-export const FIELD_KEYS = ["name", "business_name", "email", "address", "requested_service", "project_requirements", "required_features", "budget", "quoted_price", "negotiated_price", "approved_discount", "advance_payment", "delivery_date", "special_requirements"] as const;
+export const FIELD_KEYS = ["name", "business_name", "email", "address", "website", "requested_service", "project_requirements", "required_features", "budget", "quoted_price", "negotiated_price", "approved_discount", "advance_payment", "delivery_date", "special_requirements", "additional_services"] as const;
+/** Money fields are never taken from Gemini directly – they are computed by crm-money.ts. */
+export const AI_TEXT_FIELDS = FIELD_KEYS.filter(k => !["budget", "quoted_price", "negotiated_price", "approved_discount", "advance_payment"].includes(k));
 /** Fields that represent business commitments: never accepted from customer claims or AI suggestions alone. */
 export const FINANCIAL_FIELDS = ["quoted_price", "negotiated_price", "approved_discount", "advance_payment"];
 export const SOURCE_TYPES = ["customer_statement", "business_offer", "ai_suggestion", "confirmed_agreement"];
