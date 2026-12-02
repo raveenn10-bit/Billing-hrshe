@@ -1,5 +1,5 @@
-const CACHE = "apex-billing-v1";
-const APP_SHELL = ["/", "/logo.webp", "/invoice-workspace.webp", "/manifest.webmanifest"];
+const CACHE = "apex-billing-v2";
+const APP_SHELL = ["/", "/logo.webp", "/icon-192.png", "/apple-touch-icon.png", "/invoice-workspace.webp", "/manifest.webmanifest"];
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(APP_SHELL)).catch(() => undefined));
