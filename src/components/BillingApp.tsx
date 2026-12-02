@@ -81,6 +81,18 @@ export default function BillingApp() {
 
   const notify = (message: string) => { setToast(message); setTimeout(() => setToast(""), 2600); };
   const loadCloudDocuments = async (currentUser: User) => {
+    const { data: settingsRow } = await supabase.from("business_settings").select("settings").maybeSingle();
+    const savedSettings = settingsRow?.settings as Record<string,string> | undefined;
+    if (savedSettings) {
+      setBusinessName(savedSettings.businessName || "Harsh Apex Digital Solutions");
+      setBusinessWebsite(savedSettings.businessWebsite || "harshapex.com.lk");
+      setBusinessPhone(savedSettings.businessPhone || "077 066 3154");
+      setBusinessEmail(savedSettings.businessEmail || "hello@harshapex.com.lk");
+      setSignerName(savedSettings.signerName || "K. Chamilka Harshan");
+      setSignerTitle(savedSettings.signerTitle || "Founder & Lead");
+      setBrandMessage(savedSettings.brandMessage || brandMessage);
+      setTerms(savedSettings.terms || terms);
+    }
     const { data, error } = await supabase
       .from("documents")
       .select("document_number, customer_name, document_type, total, paid, status, issue_date, snapshot")
@@ -156,6 +168,13 @@ export default function BillingApp() {
       notify("Signature uploaded successfully");
     };
     reader.readAsDataURL(file);
+  };
+
+  const saveBusinessSettings = async () => {
+    if (!user) return;
+    const settings = { businessName, businessWebsite, businessPhone, businessEmail, signerName, signerTitle, brandMessage, terms };
+    const { error } = await supabase.from("business_settings").upsert({ user_id: user.id, settings });
+    notify(error ? "Settings could not sync" : "Business settings saved to cloud");
   };
 
   const saveDocument = async () => {
@@ -304,7 +323,7 @@ export default function BillingApp() {
 
         {active === "documents" && <section className="page"><div className="panel"><PanelTitle title="All documents" sub="Invoices, quotations and receipts saved on this device"/><div className="search"><Search size={18}/><input placeholder="Search documents..."/></div><DocumentTable docs={docs} onEdit={editDocument}/></div></section>}
         {active === "customers" && <EmptyPage icon={UsersRound} title="Customer directory" text="Customer profiles are created automatically when you save documents." action={()=>setActive("create")}/>} 
-        {active === "settings" && <section className="page"><div className="panel settings-panel"><PanelTitle title="Business settings" sub="Default company information used on every document"/><div className="settings-grid"><Field label="Business name"><input defaultValue="Harsh Apex Digital Solutions"/></Field><Field label="Website"><input defaultValue="harshapex.com.lk"/></Field><Field label="Phone"><input defaultValue="077 066 3154"/></Field><Field label="Email"><input defaultValue="hello@harshapex.com.lk"/></Field></div><button className="primary" onClick={()=>notify("Settings saved")}>Save settings</button></div></section>}
+        {active === "settings" && <section className="page settings-page"><div className="panel settings-panel"><PanelTitle title="Business settings" sub="Default company information securely synced to every device"/><div className="settings-grid"><Field label="Business name"><input value={businessName} onChange={e=>setBusinessName(e.target.value)}/></Field><Field label="Website"><input value={businessWebsite} onChange={e=>setBusinessWebsite(e.target.value)}/></Field><Field label="Phone"><input value={businessPhone} onChange={e=>setBusinessPhone(e.target.value)}/></Field><Field label="Email"><input type="email" value={businessEmail} onChange={e=>setBusinessEmail(e.target.value)}/></Field></div><button className="primary" onClick={saveBusinessSettings}>Save settings to cloud</button></div><AccountSecurity notify={notify}/></section>}
       </main>
     </div>
   );
@@ -334,6 +353,23 @@ const InvoicePreview = forwardRef<HTMLDivElement,{data:any}>(({data},ref)=>{
 });
 InvoicePreview.displayName="InvoicePreview";
 
+
+
+function AccountSecurity({notify}:{notify:(message:string)=>void}){
+  const [newPassword,setNewPassword]=useState("");
+  const [busy,setBusy]=useState(false);
+  const changePassword=async(e:React.FormEvent)=>{
+    e.preventDefault();
+    if(newPassword.length<8){notify("Use at least 8 characters");return;}
+    setBusy(true);
+    const {error}=await supabase.auth.updateUser({password:newPassword});
+    setBusy(false);
+    if(error){notify(error.message);return;}
+    setNewPassword("");
+    notify("Password updated successfully");
+  };
+  return <form className="panel security-panel" onSubmit={changePassword}><PanelTitle title="Account security" sub="Change the temporary password after signing in"/><Field label="New password"><input type="password" value={newPassword} onChange={e=>setNewPassword(e.target.value)} placeholder="Minimum 8 characters" minLength={8} autoComplete="new-password" required/></Field><button className="primary" disabled={busy}>{busy?"Updating...":"Update password"}</button></form>
+}
 
 function AuthScreen(){
   const [email,setEmail]=useState("");
