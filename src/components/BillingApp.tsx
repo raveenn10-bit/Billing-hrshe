@@ -346,7 +346,7 @@ function AuthScreen(){
     setBusy(true);setMessage("");
     const result=mode==="login"
       ? await supabase.auth.signInWithPassword({email,password})
-      : await supabase.auth.signUp({email,password});
+      : await supabase.auth.signUp({email,password,options:{emailRedirectTo:window.location.origin}});
     setBusy(false);
     if(result.error){setMessage(result.error.message);return;}
     if(mode==="signup"&&!result.data.session)setMessage("Account created. Check your email to confirm, then sign in.");
