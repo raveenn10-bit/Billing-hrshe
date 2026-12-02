@@ -108,3 +108,22 @@
 .ai-note{background:#fffbeb;border-color:#fde68a}
 .rt-cards{margin:10px 0}.rt-cards strong.small{font-size:13px}
 .rt-plan{max-height:320px;overflow:auto;margin-top:10px}.rt-del{background:#fff5f5}
+/* AI Auto Reply toggle */
+.ar-card{position:relative;display:flex;align-items:center;gap:14px;margin:16px 0 0;padding:16px 18px;border-radius:18px;border:1px solid var(--line);background:#fff;transition:background .25s,border-color .25s,box-shadow .25s}
+.ar-card.on{border-color:#6ee7b7;background:linear-gradient(135deg,#ecfdf5,#fff);box-shadow:0 6px 24px #10b98122}
+.ar-icon{flex:none;width:44px;height:44px;border-radius:14px;display:grid;place-items:center;background:#f1f5f9;color:#64748b;transition:.25s}
+.ar-card.on .ar-icon{background:#10b981;color:#fff}
+.ar-text{display:grid;gap:3px;min-width:0;flex:1}.ar-text strong{font-size:16px;color:var(--navy)}.ar-card.on .ar-text strong{color:#047857}
+.ar-text small{color:var(--muted);font-size:12.5px}.ar-warn{display:flex;gap:5px;align-items:center;color:#b45309!important}
+.ar-switch{flex:none;position:relative;width:62px;height:34px;border-radius:999px;border:0;background:#cbd5e1;cursor:pointer;transition:background .25s;padding:0}
+.ar-switch.on{background:#10b981}.ar-switch:disabled{opacity:.6;cursor:wait}
+.ar-switch:focus-visible{outline:3px solid #10b98155;outline-offset:2px}
+.ar-knob{position:absolute;top:4px;left:4px;width:26px;height:26px;border-radius:50%;background:#fff;box-shadow:0 2px 6px #0003;display:grid;place-items:center;color:#10b981;transition:transform .25s cubic-bezier(.4,1.4,.6,1)}
+.ar-switch.on .ar-knob{transform:translateX(28px)}
+.ar-switch:active .ar-knob{width:30px}
+.ar-toast{position:absolute;right:12px;top:-14px;display:flex;gap:6px;align-items:center;padding:7px 12px;border-radius:10px;font-size:13px;font-weight:600;box-shadow:0 6px 18px #0002;animation:arIn .25s ease}
+.ar-toast.ok{background:#047857;color:#fff}.ar-toast.err{background:#b91c1c;color:#fff}
+@keyframes arIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media (max-width:560px){.ar-card{flex-wrap:wrap;padding:14px}.ar-text{flex-basis:calc(100% - 140px)}.ar-toast{left:12px;right:12px;top:-18px}}
+@media (prefers-reduced-motion:reduce){.ar-card,.ar-switch,.ar-knob{transition:none}}
+.manual-reply{display:flex;gap:8px;margin-top:10px}.manual-reply textarea{flex:1;padding:9px;border:1px solid var(--line);border-radius:10px;font:inherit;resize:vertical}

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin, requireUser } from "@/lib/supabase-admin";
 import { analyzeConversation, generateQuotation, getSettings } from "@/lib/crm-intel";
+import { cancelPendingAutoReplies } from "@/lib/auto-reply";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,6 +30,18 @@ export async function POST(request: Request, { params }: { params: Promise<{ act
     if (action === "quotation") {
       if (typeof body.profileId !== "string") return NextResponse.json({ error: "profileId required" }, { status: 400 });
       return NextResponse.json(await generateQuotation(db, user.id, body.profileId, { title: body.title, force: true }));
+    }
+    // AI Auto Reply: ai_settings.mode 'auto' (ON) / 'manual' (OFF). Without "enabled" → returns saved state.
+    if (action === "auto-reply") {
+      if (typeof body.enabled === "boolean") {
+        const now = new Date().toISOString();
+        const { error } = await db.from("ai_settings").upsert({ user_id: user.id, mode: body.enabled ? "auto" : "manual", updated_at: now }, { onConflict: "user_id" });
+        if (error) throw new Error(error.message);
+        const cancelled = body.enabled ? 0 : await cancelPendingAutoReplies(db, user.id);
+        await db.from("activity_logs").insert({ user_id: user.id, action: body.enabled ? "auto_reply_enabled" : "auto_reply_disabled", details: { cancelled } });
+      }
+      const { data } = await db.from("ai_settings").select("mode,emergency_stop,updated_at").eq("user_id", user.id).maybeSingle();
+      return NextResponse.json({ enabled: data?.mode === "auto", mode: data?.mode || "manual", emergencyStop: Boolean(data?.emergency_stop), updatedAt: data?.updated_at || null, geminiConfigured: Boolean(process.env.GEMINI_API_KEY) });
     }
     // Data retention – always scoped to the signed-in owner (p_user = user.id).
     if (action === "retention-preview") {

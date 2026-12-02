@@ -7,6 +7,7 @@ import { analyzeConversation, describeMedia, generateQuotation, onNewMessage } f
 import { mergeFields, applyStage, normalizePhone, isTrivial } from "../src/lib/crm-merge";
 import { parsePrice, resolvePricing } from "../src/lib/crm-money";
 import { calcTotals } from "../src/lib/quote-math";
+import { queueAutoReply, filterOutbox, cancelPendingAutoReplies } from "../src/lib/auto-reply";
 
 const tables: Record<string, any[]> = { ai_settings: [], conversations: [], messages: [], crm_profiles: [], whatsapp_leads: [], follow_ups: [], ai_usage: [], activity_logs: [], knowledge_base: [], quotation_drafts: [] };
 const UNIQUE: Record<string, string[][]> = { messages: [["external_message_id"]], crm_profiles: [["user_id", "phone"]], conversations: [["user_id", "wa_id"]] };
@@ -41,12 +42,12 @@ class Q {
 const db: any = { from: (t: string) => new Q(t) };
 
 // ---- Gemini mock ----
-let calls = 0, outbound = 0; const next: any[] = [];
+let calls = 0, outbound = 0; const next: any[] = []; const replyNext: any[] = [];
 process.env.GEMINI_API_KEY = "test";
 (globalThis as any).fetch = async (url: string, init: any) => {
   if (!String(url).includes("generativelanguage")) { outbound++; throw new Error("unexpected network " + url); }
   calls++; const body = JSON.parse(init.body); const prompt = body.contents[0].parts[0].text as string;
-  const out = prompt.includes("Transcribe") ? { text: "මට online shop එකක් ඕන, payments එක්ක" } : next.shift();
+  const out = prompt.includes("automated sales assistant") ? (replyNext.shift() ?? { reply: "Hello! I'm Harsh Apex AI assistant. Please share your requirements.", isLead: true, customer: {}, summary: "x" }) : prompt.includes("Transcribe") ? { text: "මට online shop එකක් ඕන, payments එක්ක" } : next.shift();
   return { ok: true, status: 200, json: async () => ({ usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 50 }, candidates: [{ content: { parts: [{ text: typeof out === "string" ? out : JSON.stringify(out) }] } }] }) };
 };
 const OWNER = "owner-1"; let tick = Date.now() - 3600_000;
@@ -138,7 +139,61 @@ const main = async () => {
   const c6 = conv("94776666666"); msg(c6, "Need a POS system for my shop, how much?"); const b1 = calls;
   await onNewMessage(db, OWNER, c6.id, { important: true });
   ok("AI OFF → no Gemini call", () => assert.equal(calls, b1));
-  ok("zero automatic outgoing messages", () => { assert.equal(outbound, 0); assert.equal(tables.messages.filter(m => m.status === "queued").length, 0); });
+  ok("analysis pipeline itself sends nothing", () => { assert.equal(outbound, 0); assert.equal(tables.messages.filter(m => m.status === "queued").length, 0); });
+
+  // ---------- AI Auto Reply ON / OFF ----------
+  const S = tables.ai_settings[0]; Object.assign(S, { analysis_enabled: true, daily_request_limit: 1000, mode: "manual", emergency_stop: false });
+  let lk = 0; const live = (c: any, body: string) => { const m = msg(c, body); m.created_at = new Date(Date.now() + 1000 + (lk += 50)).toISOString(); return m; };
+  const ar = conv("94778888888"); ar.channel = "baileys";
+  const q = () => tables.messages.filter(m => m.metadata?.source === "ai-auto");
+  let m1 = live(ar, "Website ekak hadanna ona, price kiyada?");
+  let r: any = await queueAutoReply(db, OWNER, ar.id, m1.id, m1.body);
+  ok("OFF (manual): no auto reply generated", () => { assert.equal(r.queued, false); assert.equal(q().length, 0); });
+  S.mode = "auto";
+  r = await queueAutoReply(db, OWNER, ar.id, m1.id, m1.body);
+  ok("ON (auto): reply queued with 20 s delay", () => { assert.equal(r.queued, true); assert.equal(q().length, 1); assert.ok(Date.parse(q()[0].metadata.sendAfter) > Date.now()); });
+  r = await queueAutoReply(db, OWNER, ar.id, m1.id, m1.body);
+  ok("duplicate reply to the same message prevented", () => { assert.equal(q().length, 1); });
+  let ob = await filterOutbox(db, OWNER, q());
+  ok("not dispatched before the delay", () => assert.equal(ob.length, 0));
+  q()[0].metadata.sendAfter = new Date(Date.now() - 1000).toISOString();
+  ob = await filterOutbox(db, OWNER, q());
+  ok("dispatched after the delay while ON", () => assert.equal(ob.length, 1));
+  // business (owner / Meta AI Agent) answered meanwhile → cancel
+  const m2 = live(ar, "Hi again, need e-commerce site"); const before2 = q().length;
+  await queueAutoReply(db, OWNER, ar.id, m2.id, m2.body); const pend = q().find(x => x.metadata.inboundId === m2.id)!;
+  const own = live(ar, "Hari, mama call karannam"); own.direction = "outbound";
+  pend.metadata.sendAfter = new Date(Date.now() - 1000).toISOString();
+  ob = await filterOutbox(db, OWNER, [pend]);
+  ok("already answered by owner / Meta AI Agent → AI reply cancelled", () => { assert.equal(q().length, before2 + 1); assert.equal(ob.length, 0); assert.equal(pend.status, "cancelled"); });
+  // OFF cancels pending immediately
+  const m3 = live(ar, "Can you build a POS system? how much?"); await queueAutoReply(db, OWNER, ar.id, m3.id, m3.body);
+  S.mode = "manual"; const nCancel = await cancelPendingAutoReplies(db, OWNER);
+  ok("turning OFF cancels pending AI replies", () => { assert.ok(nCancel >= 1); assert.equal(q().filter(x => x.status === "queued").length, 0); });
+  S.mode = "auto";
+  const stale = q().find(x => x.metadata.inboundId === m3.id)!; stale.status = "queued"; stale.metadata.sendAfter = new Date(0).toISOString(); S.mode = "manual";
+  ob = await filterOutbox(db, OWNER, [stale]);
+  ok("OFF at dispatch time → never sent later", () => { assert.equal(ob.length, 0); assert.equal(stale.status, "cancelled"); });
+  S.mode = "auto";
+  // guards
+  ar.human_takeover = true; const m4 = live(ar, "Need logo design price"); r = await queueAutoReply(db, OWNER, ar.id, m4.id, m4.body);
+  ok("human takeover respected", () => assert.equal(r.queued, false)); ar.human_takeover = false;
+  S.emergency_stop = true; const m5 = live(ar, "Need logo design quote"); r = await queueAutoReply(db, OWNER, ar.id, m5.id, m5.body);
+  ok("emergency stop respected", () => assert.equal(r.queued, false)); S.emergency_stop = false;
+  const pc = conv("94779999999"); pc.channel = "baileys"; const m6 = live(pc, "Amma, kawadada enne?"); r = await queueAutoReply(db, OWNER, pc.id, m6.id, m6.body);
+  ok("personal / unrelated chat ignored", () => assert.equal(r.reason, "not business"));
+  const m7 = live(ar, "ok 👍"); const c7 = calls; r = await queueAutoReply(db, OWNER, ar.id, m7.id, m7.body);
+  ok("acknowledgement → no reply, no Gemini call", () => { assert.equal(r.reason, "trivial"); assert.equal(calls, c7); });
+  replyNext.push("garbage, not json"); const m8 = live(ar, "Need ERP system price please"); r = await queueAutoReply(db, OWNER, ar.id, m8.id, m8.body);
+  ok("Gemini failure fallback text is never auto-sent", () => assert.equal(r.queued, false));
+  replyNext.push({ reply: "", isLead: false, customer: {}, summary: "" }); const m9 = live(ar, "Ela, website eka gana passe kiyannam"); r = await queueAutoReply(db, OWNER, ar.id, m9.id, m9.body);
+  ok("Gemini decides no reply needed → nothing queued", () => assert.equal(r.queued, false));
+  tables.whatsapp_leads.push({ id: "lead-ar", owner_id: OWNER, phone: ar.wa_id }); const m10 = live(ar, "Hello! I'm Harsh Apex AI assistant. Please share your requirements."); r = await queueAutoReply(db, OWNER, ar.id, m10.id, m10.body);
+  ok("bot echo / reply loop prevented", () => assert.equal(r.reason, "echo"));
+  const manualMsg = { id: randomUUID(), metadata: { source: "admin-approved" }, created_at: new Date(0).toISOString() }; S.mode = "manual";
+  ob = await filterOutbox(db, OWNER, [manualMsg]);
+  ok("manual replies still dispatched when Auto Reply is OFF", () => assert.equal(ob.length, 1));
+  ok("no network sends from server code (worker dispatches)", () => assert.equal(outbound, 0));
   console.log(`\n${pass} checks passed · Gemini calls: ${calls}`);
 };
 main().catch(e => { console.error("✗ FAILED", e); process.exit(1); });

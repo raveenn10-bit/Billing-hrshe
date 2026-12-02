@@ -6,6 +6,7 @@ import { supabase } from "@/lib/supabase";
 import { ago, authPost, lkr } from "@/lib/api-client";
 import WhatsAppConnect, { workerOnline, type WorkerState } from "@/components/WhatsAppConnect";
 import DataRetention from "@/components/DataRetention";
+import AutoReplyToggle from "@/components/AutoReplyToggle";
 
 type Settings = { analysis_enabled: boolean; conversation_analysis: boolean; lead_detection: boolean; customer_updates: boolean; quotation_drafts: boolean; voice_analysis: boolean; image_analysis: boolean; history_analysis: boolean; emergency_stop: boolean; daily_request_limit: number; extraction_instructions: string };
 const DEFAULTS: Settings = { analysis_enabled: true, conversation_analysis: true, lead_detection: true, customer_updates: true, quotation_drafts: true, voice_analysis: true, image_analysis: true, history_analysis: false, emergency_stop: false, daily_request_limit: 100, extraction_instructions: "" };
@@ -54,7 +55,8 @@ export default function AIAgentModule({ user }: { user: User }) {
 
   const edit = (patch: Partial<Settings>) => { setS(v => ({ ...v, ...patch })); setDirty(true); };
   const save = async () => {
-    const { error } = await supabase.from("ai_settings").upsert({ user_id: user.id, ...s, mode: "manual", daily_request_limit: Math.max(1, Math.min(5000, Number(s.daily_request_limit) || 100)), updated_at: new Date().toISOString() });
+    const { mode: _mode, ...rest } = s as Settings & { mode?: string }; void _mode; // Auto Reply mode is saved only by its own toggle
+    const { error } = await supabase.from("ai_settings").upsert({ user_id: user.id, ...rest, daily_request_limit: Math.max(1, Math.min(5000, Number(s.daily_request_limit) || 100)), updated_at: new Date().toISOString() });
     setMsg(error ? "Save failed: " + error.message : "Settings saved – backend uses them immediately."); if (!error) setDirty(false);
   };
   const testGemini = async () => { setGem("Testing…"); try { const r = await authPost("/api/ai/test"); setGem(r.ok ? `Online · ${r.model}` : "Failed"); } catch (e: any) { setGem("Failed · " + e.message); } };
@@ -64,7 +66,8 @@ export default function AIAgentModule({ user }: { user: User }) {
   const cards: Array<[any, string, string | number]> = [[UsersRound, "Total customers", stats.customers], [Sparkles, "New leads", stats.newLeads], [Flame, "High-interest leads", stats.hot], [FileText, "Pending quotations", stats.pendingQuotes], [CheckCircle2, "Confirmed projects", stats.confirmed], [Wallet, "Potential revenue", lkr(stats.revenue)]];
 
   return <section className="page ai-page">
-    <div className="ai-hero"><div className="ai-orb"><BrainCircuit/></div><div><span className="eyebrow">SILENT AI CRM · NO AUTO-REPLIES</span><h2>AI Control Center</h2><p>Gemini analyses business chats in the background, updates the CRM and drafts quotations. Your Meta AI Agent keeps replying to customers.</p></div></div>
+    <div className="ai-hero"><div className="ai-orb"><BrainCircuit/></div><div><span className="eyebrow">WHATSAPP AI CRM</span><h2>AI Control Center</h2><p>Gemini analyses business chats in the background, updates the CRM and drafts quotations. Auto Reply is optional and guarded.</p></div></div>
+    <AutoReplyToggle worker={worker}/>
     <div className="cc-status">
       <div><span className={`dot ${online && worker?.status === "connected" ? "ok" : "bad"}`}/><strong>WhatsApp</strong><small>{online ? worker?.status : "worker offline"}{worker?.phone ? ` · +${worker.phone}` : ""}</small></div>
       <div><span className={`dot ${online ? "ok" : "bad"}`}/><strong>Termux heartbeat</strong><small>{ago(worker?.last_seen_at)}</small></div>
@@ -80,7 +83,7 @@ export default function AIAgentModule({ user }: { user: User }) {
         <label className="cc-field">Daily AI request limit<input type="number" min={1} max={5000} value={s.daily_request_limit} onChange={e => edit({ daily_request_limit: Number(e.target.value) })}/></label>
         <label className="cc-field">AI extraction instructions<textarea rows={4} value={s.extraction_instructions} placeholder="e.g. Treat 'site ekak' as Website Development. Budget is always in LKR." onChange={e => edit({ extraction_instructions: e.target.value })}/></label>
         <div className="wa-actions"><button className="primary" disabled={!dirty} onClick={save}><Save size={15}/>Save settings</button><button className="secondary" disabled={!s.history_analysis} onClick={history}><History size={15}/>Analyse stored history</button></div>
-        <small className="muted">{msg || "Automatic WhatsApp replies are permanently disabled. Quotations and messages are never sent automatically."}</small>
+        <small className="muted">{msg || "Quotations are never sent automatically. Auto Reply only answers live business inquiries when switched ON."}</small>
       </div>
       <div className="panel">
         <div className="cc-head"><BellRing size={18}/><strong>Follow-up reminders</strong><span className="badge">{followUps.length}</span></div>

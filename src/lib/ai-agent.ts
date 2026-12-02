@@ -1,10 +1,10 @@
 export type AgentMedia = { mimeType: string; data: string };
-export type AgentResult = { reply: string; transcript?: string; isLead?: boolean; customer: { name?: string; businessName?: string; email?: string; requestedService?: string; budget?: string; deadline?: string }; summary: string; usage?: { inputTokens:number; outputTokens:number; model:string } };
+export type AgentResult = { reply: string; fallback?: boolean; transcript?: string; isLead?: boolean; customer: { name?: string; businessName?: string; email?: string; requestedService?: string; budget?: string; deadline?: string }; summary: string; usage?: { inputTokens:number; outputTokens:number; model:string } };
 
 const safeJson = (value: string): AgentResult | null => { try { return JSON.parse(value.replace(/^```json\s*|```$/g, "").trim()) as AgentResult; } catch { return null; } };
 function fallback(message: string): AgentResult {
   const sinhala = /[\u0D80-\u0DFF]/.test(message);
-  return { reply: sinhala ? "ආයුබෝවන්! Harsh Apex Digital Solutions වෙත සම්බන්ධ වූවාට ස්තුතියි. ඔබට අවශ්‍ය සේවාව සහ project details ටික එවන්න. අපගේ team එක ඉක්මනින් confirm කරන්නම්." : "Hello! Thank you for contacting Harsh Apex Digital Solutions. Please share the service you need and your project details. Our team will confirm the next step shortly.", isLead:/website|e.?commerce|pos|erp|software|design|automation|වෙබ්|සිස්ටම්|හදන්න|hadanna/i.test(message), customer: {}, summary: message.slice(0, 220) };
+  return { fallback: true, reply: sinhala ? "ආයුබෝවන්! Harsh Apex Digital Solutions වෙත සම්බන්ධ වූවාට ස්තුතියි. ඔබට අවශ්‍ය සේවාව සහ project details ටික එවන්න. අපගේ team එක ඉක්මනින් confirm කරන්නම්." : "Hello! Thank you for contacting Harsh Apex Digital Solutions. Please share the service you need and your project details. Our team will confirm the next step shortly.", isLead:/website|e.?commerce|pos|erp|software|design|automation|වෙබ්|සිස්ටම්|හදන්න|hadanna/i.test(message), customer: {}, summary: message.slice(0, 220) };
 }
 
 export async function runAgent(message: string, knowledge: string, instructions?: string, options: { media?: AgentMedia | null; history?: string } = {}): Promise<AgentResult> {
@@ -18,7 +18,7 @@ export async function runAgent(message: string, knowledge: string, instructions?
       const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY }, body: JSON.stringify({ contents: [{ parts }], generationConfig: { responseMimeType: "application/json", temperature: 0.35 } }), signal: AbortSignal.timeout(25000), cache: "no-store" });
       if (!response.ok) throw new Error("Gemini request failed");
       const json = await response.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>; usageMetadata?: { promptTokenCount?:number; candidatesTokenCount?:number } };
-      const result=safeJson(json.candidates?.[0]?.content?.parts?.map(p=>p.text||"").join("") || "")||fallback(message);
+      const result=safeJson(json.candidates?.[0]?.content?.parts?.map(p=>p.text||"").join("") || "")||fallback(message); // fallback is never auto-sent
       result.customer = result.customer || {};
       result.usage={inputTokens:json.usageMetadata?.promptTokenCount||0,outputTokens:json.usageMetadata?.candidatesTokenCount||0,model};
       return result;

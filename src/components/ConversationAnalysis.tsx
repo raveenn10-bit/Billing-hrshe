@@ -25,7 +25,7 @@ export default function ConversationAnalysis({ onOpenDocument }: { onOpenDocumen
   const [query, setQuery] = useState(""); const [cat, setCat] = useState("");
   const [msgs, setMsgs] = useState<Msg[]>([]); const [drafts, setDrafts] = useState<Draft[]>([]);
   const [hl, setHl] = useState<string[]>([]); const [busy, setBusy] = useState(""); const [note, setNote] = useState("");
-  const [editing, setEditing] = useState<string | null>(null); const [editVal, setEditVal] = useState("");
+  const [manual, setManual] = useState(""); const [editing, setEditing] = useState<string | null>(null); const [editVal, setEditVal] = useState("");
 
   const load = useCallback(async () => {
     const [{ data: p }, { data: c }] = await Promise.all([
@@ -40,7 +40,7 @@ export default function ConversationAnalysis({ onOpenDocument }: { onOpenDocumen
   const loadDetail = useCallback(async () => {
     if (!cur) return;
     const [{ data: m }, { data: d }] = await Promise.all([
-      cur.conversation_id ? supabase.from("messages").select("id,direction,body,message_type,created_at").eq("conversation_id", cur.conversation_id).order("created_at", { ascending: false }).limit(200) : Promise.resolve({ data: [] as Msg[] }),
+      cur.conversation_id ? supabase.from("messages").select("id,direction,body,message_type,created_at,status").eq("conversation_id", cur.conversation_id).order("created_at", { ascending: false }).limit(200) : Promise.resolve({ data: [] as Msg[] }),
       supabase.from("quotation_drafts").select("*").eq("profile_id", cur.id).order("version", { ascending: false }),
     ]);
     setMsgs(((m || []) as Msg[]).reverse()); setDrafts((d || []) as Draft[]);
@@ -146,7 +146,8 @@ export default function ConversationAnalysis({ onOpenDocument }: { onOpenDocumen
           {!drafts.length && <p className="muted">A draft is prepared automatically when the customer agrees, asks for a quotation, or scope is ready. Prices come from the agreed price in the chat – unknown prices must be entered by you.</p>}
         </div>
         <div className="panel"><div className="cc-head"><MessageCircle size={17}/><strong>Conversation history</strong><small className="muted">{msgs.length} stored messages</small></div>
-          <div className="message-stream ca-stream">{msgs.map(m => <div key={m.id} className={`chat-message ${m.direction} ${hl.includes(m.id) ? "hl" : ""}`}><small>{m.direction === "inbound" ? "Customer" : "Business"} · {m.message_type}</small><p>{m.body}</p><span>{new Date(m.created_at).toLocaleString("en-LK", { dateStyle: "short", timeStyle: "short" })}</span></div>)}</div>
+          <div className="message-stream ca-stream">{msgs.map(m => <div key={m.id} className={`chat-message ${m.direction} ${hl.includes(m.id) ? "hl" : ""}`}><small>{m.direction === "inbound" ? "Customer" : "Business"} · {m.message_type}{(m as any).status && m.direction === "outbound" ? ` · ${(m as any).status}` : ""}</small><p>{m.body}</p><span>{new Date(m.created_at).toLocaleString("en-LK", { dateStyle: "short", timeStyle: "short" })}</span></div>)}</div>
+          {cur.conversation_id && <div className="manual-reply"><textarea rows={2} value={manual} onChange={e => setManual(e.target.value)} placeholder="Type a manual WhatsApp reply…"/><button className="primary" disabled={!!busy || !manual.trim()} onClick={() => run("send", async () => { await authPost("/api/whatsapp/send", { conversationId: cur.conversation_id, text: manual }); setManual(""); return { reason: "Reply sent / queued for WhatsApp" }; })}><Send size={15}/>Send</button></div>}
         </div>
       </main> : <main className="panel chat-placeholder"><CheckCircle2/><h3>No customer selected</h3><p>Business chats appear here after analysis.</p></main>}
     </div>

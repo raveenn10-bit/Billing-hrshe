@@ -8,8 +8,7 @@ alter table public.ai_settings add column if not exists voice_analysis boolean n
 alter table public.ai_settings add column if not exists image_analysis boolean not null default true;
 alter table public.ai_settings add column if not exists history_analysis boolean not null default false;
 alter table public.ai_settings add column if not exists extraction_instructions text not null default '';
--- Background analysis only: automatic replies are permanently disabled.
-update public.ai_settings set mode = 'manual' where mode = 'auto';
+-- (Auto Reply is controlled by ai_settings.mode in AI Control Center; this migration no longer changes it.)
 
 alter table public.conversations add column if not exists analysis jsonb not null default '{}'::jsonb;
 alter table public.conversations add column if not exists analyzed_until timestamptz;

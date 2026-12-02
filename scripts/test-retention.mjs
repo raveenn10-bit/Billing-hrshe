@@ -89,6 +89,13 @@ const res2 = (await q(`select crm_run_retention($1, false) r`, [U1]))[0].r[0];
 ok("second run is idempotent (nothing more deleted)", () => assert.equal(res2.summary.conversations, 0));
 const usage = (await q(`select crm_storage_usage($1) u`, [U1]))[0].u;
 ok("storage usage reported", () => { assert.equal(usage.conversations, 7); assert.equal(usage.won_clients, 1); });
+// Auto Reply persistence: mode saved in ai_settings survives re-running every migration.
+await db.exec(`update ai_settings set mode = 'auto' where user_id = '${U1}'`);
+await runAll();
+const mode = (await q(`select mode from ai_settings where user_id=$1`, [U1]))[0].mode;
+ok("AI Auto Reply mode 'auto' persists (migrations never reset it)", () => assert.equal(mode, "auto"));
+let bad = null; try { await db.exec(`update ai_settings set mode = 'yes' where user_id = '${U1}'`); } catch (e) { bad = e.message; }
+ok("invalid mode rejected by DB constraint", () => assert.ok(bad));
 console.log(`\n${pass} retention checks passed`);
 }
 main().catch(e => { console.error("✗ FAILED", e.message || e); process.exit(1); });
