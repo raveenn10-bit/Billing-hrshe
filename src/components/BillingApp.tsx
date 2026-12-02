@@ -7,10 +7,13 @@ import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import WhatsAppLeads, { type WhatsAppLead } from "@/components/WhatsAppLeads";
 import AIAgentModule from "@/components/AIAgentModule";
+import ConversationAnalysis, { type QuotePayload } from "@/components/ConversationAnalysis";
+import KnowledgeBase from "@/components/KnowledgeBase";
 import {
   BarChart3, Bot, Check, ChevronDown, CircleDollarSign, Clock3, Download, FilePlus2,
   FileText, LayoutDashboard, Menu, Plus, Printer, ReceiptText, Save, Search,
-  Settings, Trash2, UserRound, UsersRound, WalletCards, X
+  Settings, Trash2, UserRound, UsersRound, WalletCards, X,
+  MessagesSquare, BookOpen,
 } from "lucide-react";
 
 type DocType = "Quotation" | "Advance Payment Invoice" | "Full Payment Invoice" | "Payment Receipt";
@@ -395,7 +398,7 @@ export default function BillingApp() {
 
   const nav = [
     ["dashboard", "Dashboard", LayoutDashboard], ["create", "Create Document", FilePlus2],
-    ["documents", "Documents", ReceiptText], ["backup", "Backup & Restore", Trash2], ["customers", "Customers", UsersRound], ["leads", "WhatsApp Leads", UsersRound], ["ai-agent", "AI Agent", Bot], ["settings", "Settings", Settings]
+    ["documents", "Documents", ReceiptText], ["backup", "Backup & Restore", Trash2], ["customers", "Customers", UsersRound], ["leads", "WhatsApp Leads", UsersRound], ["analysis", "Conversation Analysis", MessagesSquare], ["knowledge", "Knowledge Base", BookOpen], ["ai-agent", "AI Control Center", Bot], ["settings", "Settings", Settings]
   ] as const;
 
   if (!authReady) return <div className="auth-loading"><div className="auth-spinner"/><p>Connecting securely...</p></div>;
@@ -442,6 +445,8 @@ export default function BillingApp() {
         {active === "customers" && <CustomerDirectory customers={customers} search={customerSearch} onSearch={setCustomerSearch} draft={customerDraft} onDraft={setCustomerDraft} onSave={saveCustomer} onEdit={setCustomerDraft} onUse={useCustomer} saving={customerSaving}/>}
         {active === "leads" && <WhatsAppLeads onQuote={(lead: WhatsAppLead) => { setCustomer(lead.business_name || lead.contact_name); setPhone("+" + lead.phone); setType("Quotation"); setItems([{ id: Date.now(), name: lead.service || "Requested Service", description: lead.summary || "", qty: 1, price: 0 }]); setActive("create"); notify("Lead details added to quotation"); }}/>} 
         {active === "ai-agent" && <AIAgentModule user={user}/>} 
+        {active === "analysis" && <ConversationAnalysis onOpenDocument={(q: QuotePayload) => { setCustomer(q.customer); setPhone(q.phone); setEmail(q.email); setType(q.type); setItems(q.items.map((i, n) => ({ id: Date.now() + n, ...i }))); if (q.notes) setNotes(q.notes); if (q.terms) setTerms(q.terms); if (q.advancePct != null) setAdvancePct(q.advancePct); setActive("create"); notify("Quotation loaded – review, then download PDF"); }}/>}
+        {active === "knowledge" && <KnowledgeBase user={user}/>}
         {active === "settings" && <section className="page settings-page"><div className="panel settings-panel"><PanelTitle title="Business settings" sub="Default company information securely synced to every device"/><div className="settings-grid"><Field label="Business name"><input value={businessName} onChange={e=>setBusinessName(e.target.value)}/></Field><Field label="Website"><input value={businessWebsite} onChange={e=>setBusinessWebsite(e.target.value)}/></Field><Field label="Phone"><input value={businessPhone} onChange={e=>setBusinessPhone(e.target.value)}/></Field><Field label="Email"><input type="email" value={businessEmail} onChange={e=>setBusinessEmail(e.target.value)}/></Field></div><button className="primary" onClick={saveBusinessSettings}>Save settings to cloud</button></div><AccountSecurity notify={notify}/></section>}
       </main>
     </div>

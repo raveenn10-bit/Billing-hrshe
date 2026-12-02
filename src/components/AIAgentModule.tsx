@@ -1,30 +1,95 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { User } from "@supabase/supabase-js";
-import { Bot, CheckCircle2, MessageCircle, PauseCircle, Send, ShieldAlert, Sparkles, UserRound } from "lucide-react";
+import { Activity, BellRing, Bot, BrainCircuit, CheckCircle2, Clock3, FileText, Flame, History, PauseCircle, Save, Sparkles, TrendingUp, UsersRound, Wallet } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { ago, authPost, lkr } from "@/lib/api-client";
 import WhatsAppConnect, { workerOnline, type WorkerState } from "@/components/WhatsAppConnect";
-type Conversation={id:string;wa_id:string;customer_name:string|null;lead_status:string;human_takeover:boolean;summary:string|null;channel?:string};
-type Message={id:string;direction:"inbound"|"outbound";body:string|null;message_type:string;status:string;ai_suggestion:string|null;created_at:string};
-type Settings={mode:"manual"|"approval"|"auto";emergency_stop:boolean;provider:string;daily_limit_usd:number;system_instructions:string};
-export default function AIAgentModule({user}:{user:User}){
- const [conversations,setConversations]=useState<Conversation[]>([]),[selected,setSelected]=useState(""),[messages,setMessages]=useState<Message[]>([]),[reply,setReply]=useState(""),[status,setStatus]=useState<any>(null),[busy,setBusy]=useState(false),[aiTest,setAiTest]=useState(""),[worker,setWorker]=useState<WorkerState|null>(null);
- const [settings,setSettings]=useState<Settings>({mode:"approval",emergency_stop:false,provider:"gemini",daily_limit_usd:0,system_instructions:"Professional Harsh Apex assistant. Never invent prices, discounts, deadlines or commitments."});
- const load=async()=>{const [{data:rows},{data:setting},{data:{session}}]=await Promise.all([supabase.from("conversations").select("*").order("last_message_at",{ascending:false}),supabase.from("ai_settings").select("*").eq("user_id",user.id).maybeSingle(),supabase.auth.getSession()]);if(rows){setConversations(rows);setSelected(v=>v||(rows[0]?.id||""))}if(setting)setSettings(setting as Settings);if(session)fetch("/api/whatsapp/status",{headers:{Authorization:`Bearer ${session.access_token}`}}).then(r=>r.json()).then(setStatus)};
- useEffect(()=>{load();const channel=supabase.channel("wa-inbox").on("postgres_changes",{event:"*",schema:"public",table:"messages"},load).subscribe();return()=>{supabase.removeChannel(channel)}},[]);
- useEffect(()=>{if(!selected)return;supabase.from("messages").select("*").eq("conversation_id",selected).order("created_at").then(({data})=>{setMessages((data||[]) as Message[]);setReply([...(data||[])].reverse().find((m:any)=>m.ai_suggestion)?.ai_suggestion||"")})},[selected,conversations]);
- const onWorker=useCallback((w:WorkerState|null)=>setWorker(w),[]);
- const current=useMemo(()=>conversations.find(x=>x.id===selected),[conversations,selected]);
- const saveSettings=async(next:Partial<Settings>)=>{const value={...settings,...next};setSettings(value);await supabase.from("ai_settings").upsert({user_id:user.id,...value,updated_at:new Date().toISOString()})};
- const send=async()=>{if(!selected||!reply.trim())return;setBusy(true);const{data:{session}}=await supabase.auth.getSession();const res=await fetch("/api/whatsapp/send",{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${session?.access_token}`},body:JSON.stringify({conversationId:selected,text:reply})});setBusy(false);if(res.ok){const d=await res.json();setReply("");if(d.queued)alert("Approved — queued for the WhatsApp QR worker.");load()}else alert((await res.json()).error||"Message could not be sent")};
- const canSend=current?.channel==="baileys"?workerOnline(worker)&&worker?.status==="connected":Boolean(status?.configured);
- const takeover=async()=>{if(!current)return;await supabase.from("conversations").update({human_takeover:!current.human_takeover}).eq("id",current.id);load()};
- const testAI=async()=>{setAiTest("Testing...");const{data:{session}}=await supabase.auth.getSession();const r=await fetch("/api/ai/test",{method:"POST",headers:{Authorization:`Bearer ${session?.access_token}`}});const data=await r.json();setAiTest(data.ok?`Connected · ${data.model}`:`Failed · ${data.error||"check configuration"}`)};
- return <section className="page ai-page"><div className="ai-hero"><div className="ai-orb"><Bot/></div><div><span className="eyebrow">WHATSAPP AI CRM</span><h2>AI Agent Control Center</h2><p>Analyze messages, approve replies and capture every lead.</p></div><span className={`connection-pill ${status?.configured||worker?.status==="connected"?"online":"test"}`}>{worker?.status==="connected"&&workerOnline(worker)?"QR linked":status?.configured?"Meta connected":"Test mode"}</span></div>
- <WhatsAppConnect user={user} onState={onWorker}/>
- <div className="ai-stats"><div><MessageCircle/><span><strong>{conversations.length}</strong> Conversations</span></div><div><Sparkles/><span><strong>{settings.mode.toUpperCase()}</strong> Operating mode</span></div><div><ShieldAlert/><span><strong>{settings.emergency_stop?"STOPPED":"ACTIVE"}</strong> Emergency control</span></div></div>
- <div className="ai-controls panel"><label>Agent mode<select value={settings.mode} onChange={e=>saveSettings({mode:e.target.value as Settings["mode"]})}><option value="manual">MANUAL — analyze only</option><option value="approval">APPROVAL — approve replies</option><option value="auto">AUTO — routine replies</option></select></label><button className={settings.emergency_stop?"primary":"danger-control"} onClick={()=>saveSettings({emergency_stop:!settings.emergency_stop})}><PauseCircle size={17}/>{settings.emergency_stop?"Resume AI":"Emergency stop"}</button><button className="secondary" onClick={testAI}><Sparkles size={16}/>Test Gemini</button><small>{aiTest||"Default: APPROVAL"}</small></div>
- <div className="inbox-shell"><aside className="conversation-list"><div className="conversation-title"><strong>WhatsApp Inbox</strong><span>{conversations.length}</span></div>{conversations.length?conversations.map(x=><button key={x.id} className={selected===x.id?"active":""} onClick={()=>setSelected(x.id)}><span className="conversation-avatar">{(x.customer_name||x.wa_id).slice(0,2).toUpperCase()}</span><span><strong>{x.customer_name||x.wa_id}</strong><small>{x.summary||"New WhatsApp conversation"}</small></span></button>):<div className="inbox-empty"><MessageCircle/><span>Incoming messages appear here.</span></div>}</aside>
- <main className="chat-panel">{current?<><header><div><strong>{current.customer_name||current.wa_id}</strong><small>+{current.wa_id} · {current.lead_status} lead · {current.channel==="baileys"?"QR":"Meta"}</small></div><button className="secondary" onClick={takeover}><UserRound size={15}/>{current.human_takeover?"Release":"Human takeover"}</button></header><div className="message-stream">{messages.map(m=><div key={m.id} className={`chat-message ${m.direction}`}><small>{m.message_type}</small><p>{m.body}</p><span>{new Date(m.created_at).toLocaleTimeString("en-LK",{hour:"2-digit",minute:"2-digit"})} · {m.status}</span></div>)}</div><div className="reply-box"><div><Sparkles size={16}/><strong>AI suggested reply</strong><span>Review before sending</span></div><textarea value={reply} onChange={e=>setReply(e.target.value)} placeholder="AI suggestion appears after an incoming message."/><button className="primary" disabled={busy||!reply.trim()||!canSend} onClick={send}><Send size={16}/>{busy?"Sending...":"Approve & send"}</button>{!canSend&&<small className="setup-note">{current.channel==="baileys"?"Connect the WhatsApp QR worker to send.":"Add Meta credentials in Vercel to enable sending."}</small>}</div></>:<div className="chat-placeholder"><CheckCircle2/><h3>Inbox ready</h3><p>Select a conversation to review messages.</p></div>}</main>
- <aside className="intelligence-panel"><span className="eyebrow">CUSTOMER INTELLIGENCE</span><h3>{current?.customer_name||"No customer selected"}</h3><dl><dt>WhatsApp</dt><dd>{current?.wa_id||"—"}</dd><dt>Lead status</dt><dd>{current?.lead_status||"—"}</dd><dt>AI control</dt><dd>{current?.human_takeover?"Human takeover":"AI enabled"}</dd><dt>Summary</dt><dd>{current?.summary||"Waiting for analysis."}</dd></dl><div className="secure-note"><ShieldAlert/><span>AI-inferred details require customer confirmation.</span></div></aside></div></section>
+
+type Settings = { analysis_enabled: boolean; conversation_analysis: boolean; lead_detection: boolean; customer_updates: boolean; quotation_drafts: boolean; voice_analysis: boolean; image_analysis: boolean; history_analysis: boolean; emergency_stop: boolean; daily_request_limit: number; extraction_instructions: string };
+const DEFAULTS: Settings = { analysis_enabled: true, conversation_analysis: true, lead_detection: true, customer_updates: true, quotation_drafts: true, voice_analysis: true, image_analysis: true, history_analysis: false, emergency_stop: false, daily_request_limit: 100, extraction_instructions: "" };
+const TOGGLES: Array<[keyof Settings, string, string]> = [
+  ["analysis_enabled", "AI Analysis", "Master switch for all Gemini processing"], ["conversation_analysis", "Conversation Analysis", "Summaries, requirements and next actions"],
+  ["lead_detection", "Automatic Lead Detection", "Create CRM leads from business chats"], ["customer_updates", "Automatic Customer Updates", "Update profiles when details change"],
+  ["quotation_drafts", "Automatic Quotation Drafts", "Draft quotations when scope is ready"], ["voice_analysis", "Voice Note Analysis", "Transcribe Sinhala / English voice notes"],
+  ["image_analysis", "Image Analysis", "Read screenshots and reference images"], ["history_analysis", "Historical Conversation Analysis", "Allow analysing stored older chats"],
+];
+type FollowUp = { id: string; due_at: string; note: string | null; recommended_action: string | null; status: string; profile_id: string | null };
+
+export default function AIAgentModule({ user }: { user: User }) {
+  const [s, setS] = useState<Settings>(DEFAULTS);
+  const [dirty, setDirty] = useState(false);
+  const [worker, setWorker] = useState<WorkerState | null>(null);
+  const [gem, setGem] = useState("Not tested");
+  const [stats, setStats] = useState({ customers: 0, newLeads: 0, hot: 0, pendingQuotes: 0, confirmed: 0, revenue: 0, usage: 0 });
+  const [followUps, setFollowUps] = useState<FollowUp[]>([]);
+  const [names, setNames] = useState<Record<string, string>>({});
+  const [activity, setActivity] = useState<Array<{ id: number; action: string; created_at: string }>>([]);
+  const [msg, setMsg] = useState("");
+
+  const load = useCallback(async () => {
+    const day = new Date(); day.setUTCHours(0, 0, 0, 0);
+    const [{ data: set }, { data: profiles }, { data: drafts }, { data: fus }, { data: acts }, { count }] = await Promise.all([
+      supabase.from("ai_settings").select("*").eq("user_id", user.id).maybeSingle(),
+      supabase.from("crm_profiles").select("id,stage,interest,lead_score,fields,phone"),
+      supabase.from("quotation_drafts").select("status,data").not("status", "in", "(superseded,rejected)"),
+      supabase.from("follow_ups").select("id,due_at,note,recommended_action,status,profile_id").eq("status", "pending").order("due_at").limit(20),
+      supabase.from("activity_logs").select("id,action,created_at").order("created_at", { ascending: false }).limit(10),
+      supabase.from("ai_usage").select("id", { count: "exact", head: true }).gte("created_at", day.toISOString()),
+    ]);
+    if (set && !dirty) setS({ ...DEFAULTS, ...set });
+    const p = profiles || [];
+    setNames(Object.fromEntries(p.map((x: any) => [x.id, x.fields?.name?.value || "+" + x.phone])));
+    setStats({
+      customers: p.length, newLeads: p.filter((x: any) => x.stage === "New inquiry").length,
+      hot: p.filter((x: any) => x.interest === "high" || x.lead_score >= 70).length,
+      pendingQuotes: (drafts || []).filter((d: any) => ["draft", "suggested_update"].includes(d.status)).length,
+      confirmed: p.filter((x: any) => ["Confirmed", "Advance paid", "Project started"].includes(x.stage)).length,
+      revenue: (drafts || []).filter((d: any) => d.status !== "suggested_update").reduce((t: number, d: any) => t + (Number(d.data?.total) || 0), 0), usage: count || 0,
+    });
+    setFollowUps((fus || []) as FollowUp[]); setActivity(acts || []);
+  }, [user.id, dirty]);
+  useEffect(() => { load(); const t = setInterval(load, 20000); return () => clearInterval(t); }, [load]);
+
+  const edit = (patch: Partial<Settings>) => { setS(v => ({ ...v, ...patch })); setDirty(true); };
+  const save = async () => {
+    const { error } = await supabase.from("ai_settings").upsert({ user_id: user.id, ...s, mode: "manual", daily_request_limit: Math.max(1, Math.min(5000, Number(s.daily_request_limit) || 100)), updated_at: new Date().toISOString() });
+    setMsg(error ? "Save failed: " + error.message : "Settings saved – backend uses them immediately."); if (!error) setDirty(false);
+  };
+  const testGemini = async () => { setGem("Testing…"); try { const r = await authPost("/api/ai/test"); setGem(r.ok ? `Online · ${r.model}` : "Failed"); } catch (e: any) { setGem("Failed · " + e.message); } };
+  const history = async () => { setMsg("Analysing stored history…"); try { const r = await authPost("/api/crm/history", { limit: 3 }); setMsg(`Analysed ${r.analysed} stored conversation(s). Run again for more.`); load(); } catch (e: any) { setMsg(e.message); } };
+  const fu = async (id: string, patch: Record<string, unknown>) => { await supabase.from("follow_ups").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id); load(); };
+  const online = workerOnline(worker);
+  const cards: Array<[any, string, string | number]> = [[UsersRound, "Total customers", stats.customers], [Sparkles, "New leads", stats.newLeads], [Flame, "High-interest leads", stats.hot], [FileText, "Pending quotations", stats.pendingQuotes], [CheckCircle2, "Confirmed projects", stats.confirmed], [Wallet, "Potential revenue", lkr(stats.revenue)]];
+
+  return <section className="page ai-page">
+    <div className="ai-hero"><div className="ai-orb"><BrainCircuit/></div><div><span className="eyebrow">SILENT AI CRM · NO AUTO-REPLIES</span><h2>AI Control Center</h2><p>Gemini analyses business chats in the background, updates the CRM and drafts quotations. Your Meta AI Agent keeps replying to customers.</p></div></div>
+    <div className="cc-status">
+      <div><span className={`dot ${online && worker?.status === "connected" ? "ok" : "bad"}`}/><strong>WhatsApp</strong><small>{online ? worker?.status : "worker offline"}{worker?.phone ? ` · +${worker.phone}` : ""}</small></div>
+      <div><span className={`dot ${online ? "ok" : "bad"}`}/><strong>Termux heartbeat</strong><small>{ago(worker?.last_seen_at)}</small></div>
+      <div><span className={`dot ${gem.startsWith("Online") ? "ok" : "warn"}`}/><strong>Gemini API</strong><small>{gem} <button className="link-btn" onClick={testGemini}>Test</button></small></div>
+      <div><Activity size={16}/><strong>AI today</strong><small>{stats.usage} / {s.daily_request_limit} requests</small></div>
+    </div>
+    <div className="cc-cards">{cards.map(([Icon, label, value]) => <div key={label}><Icon size={18}/><strong>{value}</strong><span>{label}</span></div>)}</div>
+    <WhatsAppConnect user={user} onState={setWorker}/>
+    <div className="cc-grid">
+      <div className="panel">
+        <div className="cc-head"><Bot size={18}/><strong>AI controls</strong><button className={s.emergency_stop ? "primary" : "danger-control"} onClick={() => edit({ emergency_stop: !s.emergency_stop })}><PauseCircle size={15}/>{s.emergency_stop ? "Resume AI" : "Emergency stop"}</button></div>
+        <div className="toggle-list">{TOGGLES.map(([k, label, hint]) => <label key={k} className="toggle-row"><span><strong>{label}</strong><small>{hint}</small></span><input type="checkbox" className="switch" checked={Boolean(s[k])} onChange={e => edit({ [k]: e.target.checked } as Partial<Settings>)}/></label>)}</div>
+        <label className="cc-field">Daily AI request limit<input type="number" min={1} max={5000} value={s.daily_request_limit} onChange={e => edit({ daily_request_limit: Number(e.target.value) })}/></label>
+        <label className="cc-field">AI extraction instructions<textarea rows={4} value={s.extraction_instructions} placeholder="e.g. Treat 'site ekak' as Website Development. Budget is always in LKR." onChange={e => edit({ extraction_instructions: e.target.value })}/></label>
+        <div className="wa-actions"><button className="primary" disabled={!dirty} onClick={save}><Save size={15}/>Save settings</button><button className="secondary" disabled={!s.history_analysis} onClick={history}><History size={15}/>Analyse stored history</button></div>
+        <small className="muted">{msg || "Automatic WhatsApp replies are permanently disabled. Quotations and messages are never sent automatically."}</small>
+      </div>
+      <div className="panel">
+        <div className="cc-head"><BellRing size={18}/><strong>Follow-up reminders</strong><span className="badge">{followUps.length}</span></div>
+        {followUps.length ? followUps.map(f => <div key={f.id} className={`fu-row ${new Date(f.due_at) < new Date() ? "overdue" : ""}`}>
+          <div><strong>{(f.profile_id && names[f.profile_id]) || "Customer"}</strong><small><Clock3 size={12}/> {new Date(f.due_at).toLocaleString("en-LK", { dateStyle: "medium", timeStyle: "short" })}</small><p>{f.note}</p>{f.recommended_action && <em>→ {f.recommended_action}</em>}</div>
+          <div className="fu-actions"><button onClick={() => fu(f.id, { status: "done" })}>Done</button><button onClick={() => fu(f.id, { due_at: new Date(Date.now() + 86400000).toISOString() })}>+1 day</button><button onClick={() => fu(f.id, { status: "dismissed" })}>Dismiss</button></div>
+        </div>) : <p className="muted">No pending follow-ups.</p>}
+        <div className="cc-head" style={{ marginTop: 18 }}><TrendingUp size={18}/><strong>Recent activity</strong></div>
+        {activity.map(a => <div key={a.id} className="act-row"><span>{a.action.replace(/_/g, " ")}</span><small>{ago(a.created_at)}</small></div>)}
+      </div>
+    </div>
+  </section>;
 }

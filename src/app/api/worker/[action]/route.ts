@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { verifyWorker } from "@/lib/worker-auth";
-import { runAgent, type AgentMedia } from "@/lib/ai-agent";
+import { describeMedia, onNewMessage, runPending, looksBusiness, type Media } from "@/lib/crm-intel";
+import { normalizePhone } from "@/lib/crm-merge";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -49,6 +50,7 @@ async function sync(db: Db, ownerId: string, body: any) {
     outbox = (data || []).map((m: any) => ({ id: m.id, body: m.body, wa_id: m.conversations?.wa_id, jid: m.conversations?.wa_jid || null }));
     if (outbox.length) await db.from("messages").update({ status: "sending" }).in("id", outbox.map(m => m.id));
   }
+  if (!row?.command) await runPending(db, ownerId, 2).catch(e => console.error("runPending", e)); // batched background analysis
   return { ok: true, command: row?.command || null, commandPhone: row?.command_phone || null, outbox };
 }
 
@@ -63,62 +65,41 @@ async function ack(db: Db, ownerId: string, body: any) {
 }
 
 async function inbound(db: Db, ownerId: string, body: any) {
-  const phone = String(body.phone || "").replace(/\D/g, "").slice(0, 20);
+  const phone = normalizePhone(String(body.phone || "")).slice(0, 20);
   if (!phone || typeof body.id !== "string") return { ok: false, error: "invalid" };
   const text = (clip(body.text, 4000) || "").trim();
   const type = clip(body.type, 20) || "text";
-  const media: AgentMedia | null = body.media && typeof body.media.data === "string" && typeof body.media.mimeType === "string" ? { mimeType: body.media.mimeType, data: body.media.data } : null;
+  const media: Media | null = body.media && typeof body.media.data === "string" && typeof body.media.mimeType === "string" ? { mimeType: body.media.mimeType, data: body.media.data } : null;
   const now = new Date().toISOString();
   const pushName = clip(body.name, 100);
   const jid = clip(body.jid, 100);
 
-  // conversation (keep existing name / data, never delete)
   const { data: existing } = await db.from("conversations").select("*").eq("user_id", ownerId).eq("wa_id", phone).maybeSingle();
+  // Privacy: chats classified as personal are not stored, unless a clear business inquiry appears.
+  if (existing?.ignored) {
+    if (body.fromMe || !looksBusiness(text)) return { ok: true, ignored: true };
+    await db.from("conversations").update({ ignored: false }).eq("id", existing.id);
+  }
   let conversation = existing;
   if (!conversation) {
-    const { data, error } = await db.from("conversations").insert({ user_id: ownerId, wa_id: phone, wa_jid: jid, channel: "baileys", customer_name: body.fromMe ? null : pushName || "WhatsApp Customer", last_message_at: now }).select("*").single();
+    const { data, error } = await db.from("conversations").insert({ user_id: ownerId, wa_id: phone, wa_jid: jid, channel: "baileys", customer_name: body.fromMe ? null : pushName || "WhatsApp Customer", last_message_at: now, ai_enabled: false }).select("*").single();
     if (error) throw error; conversation = data;
   } else {
     await db.from("conversations").update({ wa_jid: jid || existing.wa_jid, channel: "baileys", last_message_at: now, updated_at: now, ...(!existing.customer_name && pushName && !body.fromMe ? { customer_name: pushName } : {}) }).eq("id", existing.id);
   }
 
-  const placeholder = type === "text" ? text : `${text ? text + "\n" : ""}[${type}]`;
+  const described = !body.fromMe && media ? await describeMedia(db, ownerId, type, media) : null; // media itself is discarded
+  const label = type === "audio" ? "Voice note transcript" : "Image";
+  const finalBody = type === "text" ? text : [text, described ? `[${label}] ${described}` : `[${type}]`].filter(Boolean).join("\n").slice(0, 4000);
   const { data: saved, error: insertError } = await db.from("messages").insert({
     user_id: ownerId, conversation_id: conversation.id, external_message_id: `bl_${body.id}`, channel: "baileys",
-    direction: body.fromMe ? "outbound" : "inbound", message_type: type, body: placeholder, status: body.fromMe ? "sent" : "received",
-    metadata: { source: body.fromMe ? "phone" : "whatsapp-qr", hasMedia: Boolean(media) },
+    direction: body.fromMe ? "outbound" : "inbound", message_type: type, body: finalBody, status: body.fromMe ? "sent" : "received",
+    metadata: { source: body.fromMe ? "business-phone" : "whatsapp-qr", analysedMedia: Boolean(described) },
   }).select("id").single();
-  if (insertError?.code === "23505") return { ok: true, duplicate: true };
+  if (insertError?.code === "23505") return { ok: true, duplicate: true }; // dedupe
   if (insertError || !saved) throw insertError;
-  if (body.fromMe) return { ok: true };
-
-  const { data: settings } = await db.from("ai_settings").select("*").eq("user_id", ownerId).maybeSingle();
-  if (settings?.emergency_stop || settings?.mode === "manual" || conversation.human_takeover || conversation.ai_enabled === false) return { ok: true, ai: false };
-  const day = new Date(); day.setUTCHours(0, 0, 0, 0);
-  const { count } = await db.from("ai_usage").select("id", { count: "exact", head: true }).eq("user_id", ownerId).gte("created_at", day.toISOString());
-  if ((count || 0) >= (settings?.daily_request_limit || 100)) return { ok: true, ai: false, reason: "daily limit" };
-
-  const [{ data: kb }, { data: recent }] = await Promise.all([
-    db.from("knowledge_base").select("title,content,approved_price").eq("user_id", ownerId).eq("active", true).limit(30),
-    db.from("messages").select("direction,body").eq("conversation_id", conversation.id).neq("id", saved.id).order("created_at", { ascending: false }).limit(10),
-  ]);
-  const history = (recent || []).reverse().map(m => `${m.direction === "inbound" ? "Customer" : "Harsh Apex"}: ${(m.body || "").slice(0, 400)}`).join("\n");
-  const knowledge = (kb || []).map(k => `${k.title}: ${k.content}${k.approved_price == null ? "" : ` | Approved price LKR ${k.approved_price}`}`).join("\n");
-  const agent = await runAgent(text, knowledge, settings?.system_instructions, { media, history });
-
-  const finalBody = agent.transcript ? `${placeholder}\n${type === "audio" ? "Transcript" : "Note"}: ${agent.transcript}`.slice(0, 4000) : placeholder;
-  await db.from("messages").update({ body: finalBody, ai_suggestion: agent.reply, metadata: { source: "whatsapp-qr", hasMedia: Boolean(media), extraction: agent.customer } }).eq("id", saved.id);
-  await db.from("conversations").update({ summary: agent.summary, ...(agent.customer?.name ? { customer_name: agent.customer.name } : {}), lead_status: agent.isLead ? "qualified" : conversation.lead_status, updated_at: now }).eq("id", conversation.id);
-  if (agent.usage) await db.from("ai_usage").insert({ user_id: ownerId, provider: "gemini", model: agent.usage.model, input_tokens: agent.usage.inputTokens, output_tokens: agent.usage.outputTokens });
-
-  // CRM lead capture (same table as the Meta webhook); approval is still required before any reply is sent.
-  if (agent.isLead) {
-    const c = agent.customer || {};
-    const budget = c.budget ? Number(String(c.budget).replace(/[^0-9.]/g, "")) || null : null;
-    const update = { service: (c.requestedService || "").slice(0, 100), summary: (agent.summary || "").slice(0, 350), last_message_id: `bl_${body.id}`, last_message_at: now, updated_at: now };
-    const { data: lead } = await db.from("whatsapp_leads").select("id").eq("owner_id", ownerId).eq("phone", phone).maybeSingle();
-    if (lead) await db.from("whatsapp_leads").update(update).eq("id", lead.id).eq("owner_id", ownerId);
-    else await db.from("whatsapp_leads").insert({ owner_id: ownerId, phone, status: "new", contact_name: c.name || pushName || "WhatsApp Lead", business_name: c.businessName || "", budget_lkr: budget, ...update });
-  }
-  return { ok: true, ai: true };
+  // Incoming substantive messages / media → analyse now (rate limited); everything else is batched.
+  const important = !body.fromMe && (Boolean(described) || finalBody.length > 40);
+  await onNewMessage(db, ownerId, conversation.id, { important });
+  return { ok: true };
 }

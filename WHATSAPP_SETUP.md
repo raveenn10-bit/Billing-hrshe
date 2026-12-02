@@ -61,3 +61,19 @@ Architecture: Tablet (Termux, Baileys) ⇄ HTTPS + HMAC-signed requests ⇄ Verc
 
 Worker commands: `./wa.sh start | stop | restart | status | logs | qr | pair 94771234567 | update`.
 Only live messages received after linking are stored (no chat history import, groups/status ignored). **Disconnect** unlinks the device and removes the local session; CRM data is kept.
+
+---
+
+# Silent AI CRM (Conversation Analysis, Quotations, Knowledge Base)
+
+The existing Meta AI Agent keeps replying to customers. This system **never sends messages**: it analyses business chats in the background and updates the CRM.
+
+1. Run `supabase/migrations/20261204_crm_conversation_intelligence.sql` (additive; also switches any old `auto` mode to `manual`).
+2. Fill **Knowledge Base** (packages, approved prices, discounts, hosting/SEO offers, advance policy, timelines, terms). Quotation drafts only use these prices; anything else is flagged "confirm price".
+3. **AI Control Center**: toggles, daily limit, extraction instructions, follow-ups, worker heartbeat, Gemini test.
+4. **Conversation Analysis**: per-customer summary, extracted fields with confidence + source messages, requirements checklist, stage (financial stages need approval), quotation drafts with versions → Approve → Open A4/PDF → Share via WhatsApp (manual) → Convert to invoice.
+
+Cost control: messages are batched (≈90 s) and analysed incrementally from a cached summary; acknowledgements ("ok", "thanks") skip AI; media is transcribed/described once and discarded; per-day request limit; retry on 429/5xx.
+No worker change or re-pairing is required. Test: `npx tsx scripts/test-crm.ts`.
+
+**Limitations (Baileys):** only messages received while the device is linked are available (history sync is off to avoid importing personal chats; enabling it would require re-pairing). Replies typed in the WhatsApp Business app — including Meta AI Agent replies — appear as business (`fromMe`) messages only if WhatsApp mirrors them to linked devices; they cannot be distinguished from manual replies.
