@@ -55,6 +55,12 @@ async function sync(db: Db, ownerId: string, body: any) {
     if (outbox.length) await db.from("messages").update({ status: "sending" }).in("id", outbox.map(m => m.id));
   }
   if (!row?.command) await runPending(db, ownerId, 2).catch(e => console.error("runPending", e)); // batched background analysis
+  // Fallback daily retention when pg_cron is not enabled (idempotent – safe even if cron also runs).
+  if (!row?.command) {
+    const { data: st } = await db.from("ai_settings").select("retention_enabled,last_cleanup_at").eq("user_id", ownerId).maybeSingle();
+    if (st?.retention_enabled && (!st.last_cleanup_at || Date.now() - new Date(st.last_cleanup_at).getTime() > 26 * 3600_000))
+      await db.rpc("crm_run_retention", { p_user: ownerId, p_dry_run: false }).then(({ error }) => error && console.error("retention", error.message));
+  }
   return { ok: true, command: row?.command || null, commandPhone: row?.command_phone || null, outbox };
 }
 

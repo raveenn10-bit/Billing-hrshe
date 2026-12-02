@@ -79,3 +79,13 @@ Cost control: messages are batched (≈90 s) and analysed incrementally from a c
 No worker change or re-pairing is required. Test: `npx tsx scripts/test-crm.ts`.
 
 **Limitations (Baileys):** only messages received while the device is linked are available (history sync is off to avoid importing personal chats; enabling it would require re-pairing). Replies typed in the WhatsApp Business app — including Meta AI Agent replies — appear as business (`fromMe`) messages only if WhatsApp mirrors them to linked devices; they cannot be distinguished from manual replies.
+
+---
+
+# Data retention (14 days)
+
+Run `supabase/migrations/20261206_data_retention.sql`. It schedules `crm-retention-daily` with pg_cron (01:45 Sri Lanka time). If pg_cron is not enabled, enable it in Supabase → Database → Extensions and re-run the migration; meanwhile the worker heartbeat runs the same cleanup once a day.
+
+Cleanup is **OFF** until you open AI Control Center → Data retention → **Preview cleanup**, review the list, then switch it on. Only this app's database is cleaned – never the WhatsApp app.
+Kept: quotations, invoices/documents, payments, Won client contact + agreed details, active negotiations, pending quotations, unverified payment claims, pending follow-ups, protected leads.
+Test: `scripts/test-retention.mjs` (real Postgres via PGlite, synthetic data).

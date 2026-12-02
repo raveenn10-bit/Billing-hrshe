@@ -19,8 +19,10 @@ create table if not exists public.whatsapp_leads (
 create index if not exists whatsapp_leads_owner_recent_idx
   on public.whatsapp_leads(owner_id, last_message_at desc);
 alter table public.whatsapp_leads enable row level security;
+drop policy if exists "Leads visible to their owner" on public.whatsapp_leads;
 create policy "Leads visible to their owner" on public.whatsapp_leads
   for select to authenticated using ((select auth.uid()) = owner_id);
+drop policy if exists "Owner may update lead status" on public.whatsapp_leads;
 create policy "Owner may update lead status" on public.whatsapp_leads
   for update to authenticated using ((select auth.uid()) = owner_id)
   with check ((select auth.uid()) = owner_id);

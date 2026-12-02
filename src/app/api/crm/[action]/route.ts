@@ -30,6 +30,24 @@ export async function POST(request: Request, { params }: { params: Promise<{ act
       if (typeof body.profileId !== "string") return NextResponse.json({ error: "profileId required" }, { status: 400 });
       return NextResponse.json(await generateQuotation(db, user.id, body.profileId, { title: body.title, force: true }));
     }
+    // Data retention – always scoped to the signed-in owner (p_user = user.id).
+    if (action === "retention-preview") {
+      const { data, error } = await db.rpc("crm_run_retention", { p_user: user.id, p_dry_run: true });
+      if (error) throw new Error(error.message);
+      return NextResponse.json(data?.[0] || { plan: [], summary: {} });
+    }
+    if (action === "retention-run") {
+      const { data: st } = await db.from("ai_settings").select("retention_enabled,retention_previewed_at").eq("user_id", user.id).maybeSingle();
+      if (!st?.retention_enabled || !st?.retention_previewed_at) return NextResponse.json({ error: "Preview the cleanup and enable automatic cleanup first" }, { status: 400 });
+      const { data, error } = await db.rpc("crm_run_retention", { p_user: user.id, p_dry_run: false });
+      if (error) throw new Error(error.message);
+      return NextResponse.json(data?.[0] || {});
+    }
+    if (action === "storage") {
+      const { data, error } = await db.rpc("crm_storage_usage", { p_user: user.id });
+      if (error) throw new Error(error.message);
+      return NextResponse.json(data || {});
+    }
     return NextResponse.json({ error: "Unknown action" }, { status: 404 });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Request failed";

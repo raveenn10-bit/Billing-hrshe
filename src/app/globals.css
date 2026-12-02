@@ -106,3 +106,5 @@
 .warn-row{display:flex;gap:6px;align-items:center;padding:8px 10px;margin:6px 0;border-radius:9px;background:#fffbeb;color:#92400e;font-size:13px}
 .quote-totals label{display:flex;gap:6px;align-items:center}.quote-totals input.pct{width:64px;padding:4px;border:1px solid var(--line);border-radius:6px}
 .ai-note{background:#fffbeb;border-color:#fde68a}
+.rt-cards{margin:10px 0}.rt-cards strong.small{font-size:13px}
+.rt-plan{max-height:320px;overflow:auto;margin-top:10px}.rt-del{background:#fff5f5}

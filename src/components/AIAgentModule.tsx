@@ -5,6 +5,7 @@ import { Activity, BellRing, Bot, BrainCircuit, CheckCircle2, Clock3, FileText, 
 import { supabase } from "@/lib/supabase";
 import { ago, authPost, lkr } from "@/lib/api-client";
 import WhatsAppConnect, { workerOnline, type WorkerState } from "@/components/WhatsAppConnect";
+import DataRetention from "@/components/DataRetention";
 
 type Settings = { analysis_enabled: boolean; conversation_analysis: boolean; lead_detection: boolean; customer_updates: boolean; quotation_drafts: boolean; voice_analysis: boolean; image_analysis: boolean; history_analysis: boolean; emergency_stop: boolean; daily_request_limit: number; extraction_instructions: string };
 const DEFAULTS: Settings = { analysis_enabled: true, conversation_analysis: true, lead_detection: true, customer_updates: true, quotation_drafts: true, voice_analysis: true, image_analysis: true, history_analysis: false, emergency_stop: false, daily_request_limit: 100, extraction_instructions: "" };
@@ -90,6 +91,7 @@ export default function AIAgentModule({ user }: { user: User }) {
         <div className="cc-head" style={{ marginTop: 18 }}><TrendingUp size={18}/><strong>Recent activity</strong></div>
         {activity.map(a => <div key={a.id} className="act-row"><span>{a.action.replace(/_/g, " ")}</span><small>{ago(a.created_at)}</small></div>)}
       </div>
+      <DataRetention user={user}/>
     </div>
   </section>;
 }
