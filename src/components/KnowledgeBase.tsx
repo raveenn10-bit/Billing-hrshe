@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { User } from "@supabase/supabase-js";
 import { BookOpen, Plus, Save, Trash2 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import KnowledgeLearning from "@/components/KnowledgeLearning";
 
 const KB_CATEGORIES = ["Service package", "Approved price", "Discount", "Hosting offer", "SEO offer", "Advance payment policy", "Delivery timeline", "Terms and conditions", "FAQ"];
 type Row = { id?: string; category: string; title: string; content: string; approved_price: number | null; active: boolean };
@@ -22,6 +23,7 @@ export default function KnowledgeBase({ user }: { user: User }) {
   const shown = rows.map((r, i) => [r, i] as const).filter(([r]) => !filter || r.category === filter);
   return <section className="page ai-page">
     <div className="ai-hero"><div className="ai-orb"><BookOpen/></div><div><span className="eyebrow">APPROVED BUSINESS FACTS</span><h2>Knowledge Base</h2><p>The AI uses only these entries for prices, discounts, offers, policies and terms in quotation drafts. Anything missing is flagged for your confirmation.</p></div></div>
+    <KnowledgeLearning onApproved={load}/>
     <div className="panel">
       <div className="wa-actions"><select value={filter} onChange={e => setFilter(e.target.value)}><option value="">All categories ({rows.length})</option>{KB_CATEGORIES.map(c => <option key={c}>{c}</option>)}</select>
         <button className="primary" onClick={() => setRows(r => [{ category: filter || "Service package", title: "", content: "", approved_price: null, active: true }, ...r])}><Plus size={15}/>Add entry</button><small className="muted">{msg}</small></div>

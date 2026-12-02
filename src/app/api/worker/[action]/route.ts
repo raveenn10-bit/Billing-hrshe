@@ -4,6 +4,7 @@ import { verifyWorker } from "@/lib/worker-auth";
 import { describeMedia, onNewMessage, runPending, looksBusiness, type Media } from "@/lib/crm-intel";
 import { normalizePhone } from "@/lib/crm-merge";
 import { filterOutbox, queueAutoReply } from "@/lib/auto-reply";
+import { enqueueContinuousLearning } from "@/lib/knowledge-learning";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -56,6 +57,7 @@ async function sync(db: Db, ownerId: string, body: any) {
     if (outbox.length) await db.from("messages").update({ status: "sending" }).in("id", outbox.map(m => m.id));
   }
   if (!row?.command) await runPending(db, ownerId, 2).catch(e => console.error("runPending", e)); // batched background analysis
+  if (!row?.command) await enqueueContinuousLearning(db, ownerId).catch(e => console.error("knowledge learning", e));
   // Fallback daily retention when pg_cron is not enabled (idempotent – safe even if cron also runs).
   if (!row?.command) {
     const { data: st } = await db.from("ai_settings").select("retention_enabled,last_cleanup_at").eq("user_id", ownerId).maybeSingle();
