@@ -18,18 +18,21 @@ if (existsSync(envFile)) for (const line of readFileSync(envFile, "utf8").split(
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 const POLL_MS = Math.max(5000, Number(process.env.POLL_INTERVAL_MS || 10000));
 const MAX_MEDIA = 3 * 1024 * 1024;
+const MAX_HISTORY_MESSAGES = Math.max(100, Math.min(5000, Number(process.env.MAX_HISTORY_MESSAGES || 2500)));
 const SESSION_DIR = process.env.SESSION_DIR || join(here, "session");
 const api = createApi(process.env.API_BASE_URL, process.env.WA_WORKER_SECRET);
 const quiet = pino({ level: process.env.BAILEYS_LOG_LEVEL || "silent" });
 
 let sock = null, auth = null, status = "idle", qrDataUrl = null, pairingCode = null, pairPhone = null, lastError = null, me = null;
 let backoff = 2000, syncing = false, starting = false;
+let historyImported = 0, historyReceived = 0, historyProgress = 0, historyStatus = "waiting";
+let historyChain = Promise.resolve();
 const cli = process.argv.slice(2);
 
 async function sync() {
   if (syncing) return; syncing = true;
   try {
-    const res = await api("sync", { status, qr: qrDataUrl, pairingCode, phone: me, error: lastError, worker: { node: process.version, pid: process.pid } });
+    const res = await api("sync", { status, qr: qrDataUrl, pairingCode, phone: me, error: lastError, worker: { node: process.version, pid: process.pid, historyStatus, historyImported, historyReceived, historyProgress } });
     if (res.command) await handleCommand(res.command, res.commandPhone);
     for (const item of res.outbox || []) await deliver(item);
   } catch (e) { log("[sync]", e.message); }
@@ -67,6 +70,33 @@ const textOf = (m) => m?.conversation || m?.extendedTextMessage?.text || m?.imag
 const typeOf = (m) => m?.audioMessage ? "audio" : m?.imageMessage ? "image" : m?.videoMessage ? "video" : m?.documentMessage ? "document" : m?.stickerMessage ? "sticker" : "text";
 const isPersonal = (jid) => /@(s\.whatsapp\.net|lid)$/.test(jid || "");
 
+function historyRow(msg, names) {
+  const key = msg?.key || {};
+  if (!isPersonal(key.remoteJid) || !msg?.message || msg.message.protocolMessage || msg.message.reactionMessage) return null;
+  const pnJid = [key.remoteJid, key.remoteJidAlt, key.senderPn].find((j) => j?.endsWith("@s.whatsapp.net"));
+  const phone = (pnJid || key.remoteJid).split("@")[0].split(":")[0].replace(/\D/g, "");
+  const content = msg.message.ephemeralMessage?.message || msg.message.viewOnceMessageV2?.message || msg.message;
+  const text = textOf(content).slice(0, 4000).trim();
+  if (!phone || !text) return null; // historical media is intentionally not uploaded
+  const timestamp = Number(msg.messageTimestamp || 0);
+  return { id: key.id, jid: pnJid || key.remoteJid, phone, name: msg.pushName || names.get(key.remoteJid) || null, fromMe: Boolean(key.fromMe), type: typeOf(content), text, timestamp };
+}
+
+async function importHistory(messages, contacts, progress, isLatest) {
+  const names = new Map((contacts || []).map(c => [c.id, c.notify || c.name || c.verifiedName || null]));
+  const rows = (messages || []).map(m => historyRow(m, names)).filter(Boolean)
+    .sort((a, b) => a.timestamp - b.timestamp).slice(-MAX_HISTORY_MESSAGES);
+  historyReceived += rows.length;
+  historyProgress = Math.max(historyProgress, Number(progress) || 0);
+  historyStatus = "importing"; sync();
+  for (let i = 0; i < rows.length; i += 50) {
+    const result = await api("history", { messages: rows.slice(i, i + 50) });
+    historyImported += Number(result.imported || 0);
+  }
+  if (isLatest || historyProgress >= 100) historyStatus = "ready";
+  log(`[history] received ${rows.length}, stored ${historyImported}, progress ${historyProgress}%`); sync();
+}
+
 async function onMessage(msg) {
   const key = msg.key || {};
   if (!isPersonal(key.remoteJid) || !msg.message || msg.message.protocolMessage || msg.message.reactionMessage) return;
@@ -103,9 +133,9 @@ async function start(fresh = false) {
     sock = makeWASocket({
       ...(version ? { version } : {}),
       auth: { creds: auth.state.creds, keys: makeCacheableSignalKeyStore(auth.state.keys, quiet) },
-      logger: quiet, browser: Browsers.ubuntu("Harsh Apex CRM"), printQRInTerminal: false,
-      syncFullHistory: false, markOnlineOnConnect: false, generateHighQualityLinkPreview: false,
-      shouldSyncHistoryMessage: () => false,
+      logger: quiet, browser: Browsers.macOS("Harsh Apex CRM Desktop"), printQRInTerminal: false,
+      syncFullHistory: true, markOnlineOnConnect: false, generateHighQualityLinkPreview: false,
+      shouldSyncHistoryMessage: () => true,
     });
     sock.ev.on("creds.update", auth.saveCreds);
     sock.ev.on("connection.update", async (u) => {
@@ -140,8 +170,16 @@ async function start(fresh = false) {
       }
     });
     sock.ev.on("messages.upsert", async ({ messages, type }) => {
-      if (type !== "notify") return; // only live, authorized messages – no history import
+      if (type !== "notify") return; // history arrives separately through messaging-history.set
       for (const m of messages) await onMessage(m);
+    });
+    sock.ev.on("messaging-history.set", ({ messages, contacts, progress, isLatest }) => {
+      historyChain = historyChain.then(() => importHistory(messages, contacts, progress, isLatest)).catch(e => {
+        historyStatus = "error"; lastError = `History import failed: ${e.message}`; log("[history]", e.message); sync();
+      });
+    });
+    sock.ev.on("messaging-history.status", ({ status: historyState, explicit }) => {
+      if (historyState === "complete") { historyStatus = "ready"; if (explicit) historyProgress = 100; sync(); }
     });
   } catch (e) { lastError = e.message; status = "error"; log("[start]", e.message); }
   finally { starting = false; }
