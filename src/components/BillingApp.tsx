@@ -63,6 +63,10 @@ export default function BillingApp() {
   const [businessWebsite, setBusinessWebsite] = useState("harshapex.com.lk");
   const [businessPhone, setBusinessPhone] = useState("077 066 3154");
   const [businessEmail, setBusinessEmail] = useState("hello@harshapex.com.lk");
+  const [bankName, setBankName] = useState("");
+  const [bankBranch, setBankBranch] = useState("");
+  const [bankAccountName, setBankAccountName] = useState("");
+  const [bankAccountNumber, setBankAccountNumber] = useState("");
   const [signerName, setSignerName] = useState("K. Chamilka Harshan");
   const [signerTitle, setSignerTitle] = useState("Founder / Lead Developer");
   const [brandMessage, setBrandMessage] = useState("BUSINESS\nOUR DIGITAL SOLUTION\nWE BUILD WEBSITES, SYSTEMS\nAND SMART SOLUTIONS");
@@ -102,6 +106,10 @@ export default function BillingApp() {
       setBusinessWebsite(savedSettings.businessWebsite || "harshapex.com.lk");
       setBusinessPhone(savedSettings.businessPhone || "077 066 3154");
       setBusinessEmail(savedSettings.businessEmail || "hello@harshapex.com.lk");
+      setBankName(savedSettings.bankName || "");
+      setBankBranch(savedSettings.bankBranch || "");
+      setBankAccountName(savedSettings.bankAccountName || "");
+      setBankAccountNumber(savedSettings.bankAccountNumber || "");
       setSignerName(savedSettings.signerName || "K. Chamilka Harshan");
       setSignerTitle(savedSettings.signerTitle || "Founder & Lead");
       setBrandMessage(savedSettings.brandMessage || brandMessage);
@@ -239,7 +247,7 @@ export default function BillingApp() {
 
   const saveBusinessSettings = async () => {
     if (!user) return;
-    const settings = { businessName, businessWebsite, businessPhone, businessEmail, signerName, signerTitle, brandMessage, terms };
+    const settings = { businessName, businessWebsite, businessPhone, businessEmail, bankName, bankBranch, bankAccountName, bankAccountNumber, signerName, signerTitle, brandMessage, terms };
     const { error } = await supabase.from("business_settings").upsert({ user_id: user.id, settings });
     notify(error ? "Settings could not sync" : "Business settings saved to cloud");
   };
@@ -455,7 +463,7 @@ export default function BillingApp() {
             <FormSection title="Services & items"><div className="item-editor">{items.map((item,index)=><div className="edit-item" key={item.id}><span className="item-no">{index+1}</span><div><input value={item.name} onChange={e=>updateItem(item.id,"name",e.target.value)}/><input className="muted-input" value={item.description} onChange={e=>updateItem(item.id,"description",e.target.value)} placeholder="Short description"/></div><input className="qty-input" type="number" min="1" value={item.qty} onChange={e=>updateItem(item.id,"qty",Number(e.target.value))}/><input className="price-input" type="number" min="0" value={item.price} onChange={e=>updateItem(item.id,"price",Number(e.target.value))}/><button onClick={()=>setItems(items.filter(i=>i.id!==item.id))}><Trash2 size={17}/></button></div>)}<button className="add-line" onClick={addItem}><Plus size={16}/>Add line item</button></div></FormSection>
             <FormSection title="Additional details"><div className="field-grid"><Field label="Installation details"><textarea value={installationDetails} onChange={e=>setInstallationDetails(e.target.value)} placeholder="Setup, installation location, requirements..."/></Field><Field label="Serial / License details"><textarea value={serialDetails} onChange={e=>setSerialDetails(e.target.value)} placeholder="Serial numbers or license information..."/></Field><Field label="Software details"><textarea value={softwareDetails} onChange={e=>setSoftwareDetails(e.target.value)} placeholder="Software, modules, versions and access..."/></Field><Field label="Warranty / Delivery"><textarea value={warrantyDetails} onChange={e=>setWarrantyDetails(e.target.value)} placeholder="Warranty period and delivery terms..."/></Field></div></FormSection>
             <FormSection title="Payment"><div className="field-grid"><Field label="Advance percentage"><input type="number" value={advancePct} onChange={e=>setAdvancePct(Number(e.target.value))}/></Field><Field label="Amount paid (LKR)"><input type="number" value={paid} onChange={e=>setPaid(Number(e.target.value))}/></Field></div><Field label="Notes"><textarea value={notes} onChange={e=>setNotes(e.target.value)}/></Field><div className="signature-upload"><label><span>YOUR SIGNATURE</span><input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>handleSignature(e.target.files?.[0])}/></label>{signature&&<div><img src={signature} alt="Uploaded signature"/><button type="button" onClick={()=>{setSignature("");localStorage.removeItem("harsh-apex-signature")}}>Remove</button></div>}</div></FormSection>
-          </div><div className="preview-wrap"><span className="preview-label">LIVE A4 PREVIEW</span><InvoicePreview ref={invoiceRef} data={{customer,website,email,phone,type,status,issueDate,dueDate,items,total,paid,advance,advancePct,due,nextNumber:effectiveNumber,notes,signature,installationDetails,serialDetails,softwareDetails,warrantyDetails,businessName,businessWebsite,businessPhone,businessEmail,signerName,signerTitle,brandMessage,terms,customLogo}}/></div></div>
+          </div><div className="preview-wrap"><span className="preview-label">LIVE A4 PREVIEW</span><InvoicePreview ref={invoiceRef} data={{customer,website,email,phone,type,status,issueDate,dueDate,items,total,paid,advance,advancePct,due,nextNumber:effectiveNumber,notes,signature,installationDetails,serialDetails,softwareDetails,warrantyDetails,businessName,businessWebsite,businessPhone,businessEmail,bankName,bankBranch,bankAccountName,bankAccountNumber,signerName,signerTitle,brandMessage,terms,customLogo}}/></div></div>
         </section>}
 
         {active === "documents" && <section className="page"><div className="panel"><PanelTitle title="All documents" sub="Invoices, quotations and receipts securely saved to cloud"/><div className="search"><Search size={18}/><input placeholder="Search documents..."/></div><DocumentTable docs={docs} onEdit={editDocument} onDelete={deleteDocument}/></div></section>}
@@ -523,7 +531,11 @@ const InvoicePreview = forwardRef<HTMLDivElement,{data:any}>(({data},ref)=>{
     {(data.installationDetails||data.serialDetails||data.softwareDetails||data.warrantyDetails)&&<div className="inv-extra"><h3>PROJECT / INSTALLATION DETAILS</h3><div>{data.installationDetails&&<p><b>Installation</b><span>{data.installationDetails}</span></p>}{data.serialDetails&&<p><b>Serial / License</b><span>{data.serialDetails}</span></p>}{data.softwareDetails&&<p><b>Software</b><span>{data.softwareDetails}</span></p>}{data.warrantyDetails&&<p><b>Warranty / Delivery</b><span>{data.warrantyDetails}</span></p>}</div></div>}
     <div className="inv-bottom"><div><h3>TERMS & CONDITIONS</h3><ol>{String(data.terms||"").split("\n").filter(Boolean).map((term:string,index:number)=><li key={index}>{term}</li>)}</ol><p>{data.notes}</p></div><div className="signature">{data.signature?<img src={data.signature} alt="Signature"/>:<em>Chamilka</em>}<strong>{data.signerName}</strong><span>{data.signerTitle}</span><span>{data.businessName}</span></div></div>
     <div className="inv-services"><span>Websites & E-Commerce</span><span>AI WhatsApp Sales Bots</span><span>Cloud POS & Billing</span><span>UI/UX & Graphic Design</span></div>
-    <footer><div><strong>{data.businessWebsite}</strong><span>{data.businessPhone}</span><span>{data.businessEmail}</span></div><b>LET&apos;S BUILD SOMETHING<br/>AMAZING TOGETHER</b></footer>
+    <footer>
+      <div className="footer-contact"><strong>{data.businessWebsite}</strong><span>{data.businessPhone}</span><span>{data.businessEmail}</span></div>
+      {data.bankAccountNumber&&<div className="bank-details"><strong>BANK PAYMENT DETAILS</strong><span>{data.bankName} · {data.bankBranch}</span><span>{data.bankAccountName} · {data.bankAccountNumber}</span></div>}
+      <b>LET&apos;S BUILD SOMETHING<br/>AMAZING TOGETHER</b>
+    </footer>
   </div>
 });
 InvoicePreview.displayName="InvoicePreview";
