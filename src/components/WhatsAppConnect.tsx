@@ -4,7 +4,7 @@ import type { User } from "@supabase/supabase-js";
 import { AlertTriangle, Link2, LogOut, QrCode, RefreshCw, Smartphone } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 
-export type WorkerState = { status: string; qr_data_url: string | null; pairing_code: string | null; phone: string | null; last_error: string | null; command: string | null; last_seen_at: string | null };
+export type WorkerState = { status: string; qr_data_url: string | null; pairing_code: string | null; phone: string | null; last_error: string | null; command: string | null; last_seen_at: string | null; worker_info?: { historyStatus?: string; historyImported?: number; historyReceived?: number; historyProgress?: number } };
 
 export const workerOnline = (w: WorkerState | null) => Boolean(w?.last_seen_at && Date.now() - new Date(w.last_seen_at).getTime() < 45000);
 
@@ -13,7 +13,7 @@ export default function WhatsAppConnect({ user, onState }: { user: User; onState
   const [phone, setPhone] = useState("");
   const [msg, setMsg] = useState("");
   const load = useCallback(async () => {
-    const { data, error } = await supabase.from("whatsapp_worker").select("status,qr_data_url,pairing_code,phone,last_error,command,last_seen_at").eq("user_id", user.id).maybeSingle();
+    const { data, error } = await supabase.from("whatsapp_worker").select("status,qr_data_url,pairing_code,phone,last_error,command,last_seen_at,worker_info").eq("user_id", user.id).maybeSingle();
     if (error) { setMsg("Run the 20261203_whatsapp_qr_worker.sql migration in Supabase."); return; }
     setWorker(data as WorkerState | null); onState?.(data as WorkerState | null);
   }, [user.id, onState]);
@@ -35,6 +35,7 @@ export default function WhatsAppConnect({ user, onState }: { user: User; onState
     {online && worker?.status === "qr" && worker.qr_data_url && <div className="wa-qr"><img src={worker.qr_data_url} alt="WhatsApp QR code" width={240} height={240}/><small>WhatsApp → Settings → Linked devices → Link a device → scan. QR refreshes automatically.</small></div>}
     {online && worker?.pairing_code && <div className="wa-qr"><strong className="wa-code">{worker.pairing_code}</strong><small>WhatsApp → Linked devices → Link with phone number instead → enter this code.</small></div>}
     {worker?.last_error && <small className="setup-note">{worker.last_error}</small>}
+    {online && worker?.status === "connected" && <div className="history-status"><strong>Chat history</strong><span>{worker.worker_info?.historyStatus === "importing" ? `Importing ${worker.worker_info?.historyProgress || 0}%…` : worker.worker_info?.historyStatus === "ready" ? "Available history imported" : "Live messages connected"}</span><small>{Number(worker.worker_info?.historyImported || 0).toLocaleString("en-LK")} historical messages securely stored · no Gemini credits used for import</small></div>}
     <div className="wa-actions">
       <button className="primary" disabled={!online || worker?.status === "connected"} onClick={() => command("connect")}><QrCode size={15}/>Connect with QR</button>
       <input value={phone} onChange={e => setPhone(e.target.value)} placeholder="94771234567" inputMode="tel"/>

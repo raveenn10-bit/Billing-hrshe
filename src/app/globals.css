@@ -24,6 +24,7 @@
 .wa-connect{display:grid;gap:12px;margin:16px 0}
 .wa-connect-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .wa-connect-head .connection-pill{margin-left:auto}
+.history-status{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;align-items:center;padding:11px 13px;border:1px solid #bde8cc;border-radius:11px;background:linear-gradient(110deg,#effcf3,#eef8ff);font-size:11px}.history-status strong{color:#13723a}.history-status span{font-weight:700;color:#164c70}.history-status small{grid-column:1/-1;color:#5e7185}
 .wa-risk{display:flex;gap:8px;align-items:flex-start;padding:10px 12px;border-radius:10px;background:#fff7e6;color:#8a5300;font-size:13px;line-height:1.45}
 .wa-risk svg{flex:none;margin-top:2px}
 .wa-qr{display:grid;justify-items:center;gap:8px;padding:12px;border-radius:12px;background:#fff;text-align:center}
@@ -173,9 +174,8 @@ main{min-width:0;overflow-x:clip}
 @media(max-width:980px){.usage-strip{grid-template-columns:repeat(3,1fr)}.learning-grid{grid-template-columns:1fr}.candidate-panel{max-height:none}}
 @media(max-width:560px){.learning-shell{padding:12px}.learning-head{align-items:flex-start;flex-direction:column}.usage-strip{grid-template-columns:1fr 1fr}.budget-fields{grid-template-columns:1fr}.candidate>div{flex-direction:column}.learning-head .primary{width:100%;justify-content:center}}
 /* Fixed bank payment details shown on every generated A4 document. */
-.invoice footer{padding:13px 32px;display:grid;grid-template-columns:1.25fr 1fr .8fr;gap:20px;align-items:center}
+.invoice footer{padding:13px 32px;display:grid;grid-template-columns:1fr .7fr;gap:20px;align-items:center}
 .invoice footer .footer-contact{display:grid;grid-template-columns:repeat(3,auto);gap:13px;font-size:8px}
-.invoice footer .bank-details{display:flex;flex-direction:column;gap:3px;padding-left:14px;border-left:1px solid #ffffff26;font-size:8px;line-height:1.25}
-.invoice footer .bank-details strong{font:800 8px Manrope;letter-spacing:.6px;color:#64ddf0}
-.invoice footer .bank-details span:last-child{font-weight:700;color:#fff}
 .invoice footer>b{text-align:right;font:700 10px/1.4 Manrope;color:#64ddf0}
+.inv-bank{margin:0 32px 14px;padding:13px 18px;border-radius:12px;background:linear-gradient(115deg,#061a3a,#075fa9 72%,#0a91c7);color:#fff;display:grid;grid-template-columns:.7fr 1.3fr;gap:18px;align-items:center;box-shadow:0 8px 20px #0a4f8b1f}
+.inv-bank>div{display:flex;flex-direction:column;gap:5px}.inv-bank>div strong{font:800 13px Manrope;letter-spacing:.5px;color:#64ddf0}.inv-bank>div span{font-size:8px;color:#c9def0}.inv-bank dl{margin:0;display:grid;grid-template-columns:82px 1fr 90px 1fr;gap:7px 10px;font-size:9px;align-items:center}.inv-bank dt{color:#a9c8e1}.inv-bank dd{margin:0;font-weight:800;color:#fff}

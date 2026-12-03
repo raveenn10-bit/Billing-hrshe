@@ -28,6 +28,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ act
     const db = getSupabaseAdmin();
     if (action === "sync") return NextResponse.json(await sync(db, ownerId, body));
     if (action === "inbound") return NextResponse.json(await inbound(db, ownerId, body));
+    if (action === "history") return NextResponse.json(await history(db, ownerId, body));
     if (action === "attachment") {
       const { data } = await db.from("messages").select("attachment,attachment_name").eq("id", String(body.id)).eq("user_id", ownerId).eq("status", "sending").maybeSingle();
       return NextResponse.json({ base64: data?.attachment || null, filename: data?.attachment_name || "document.pdf" });
@@ -126,4 +127,44 @@ async function inbound(db: Db, ownerId: string, body: any) {
   }
   await onNewMessage(db, ownerId, conversation.id, { important });
   return { ok: true };
+}
+
+/** Imports only text from WhatsApp's officially available linked-device history.
+ * No Gemini call is made here. A selected customer is analysed later in one compact request. */
+async function history(db: Db, ownerId: string, body: any) {
+  const rows = Array.isArray(body.messages) ? body.messages.slice(0, 100) : [];
+  const cleanRows = rows.map((m: any) => {
+    const timestamp = Number(m.timestamp);
+    const createdAt = Number.isFinite(timestamp) && timestamp > 946684800 && timestamp < Date.now() / 1000 + 86400 ? new Date(timestamp * 1000).toISOString() : new Date().toISOString();
+    return {
+    id: typeof m.id === "string" ? m.id.slice(0, 160) : "",
+    phone: normalizePhone(String(m.phone || "")).slice(0, 20),
+    jid: clip(m.jid, 100), name: clip(m.name, 100), text: (clip(m.text, 4000) || "").trim(),
+    fromMe: Boolean(m.fromMe), type: clip(m.type, 20) || "text",
+    createdAt,
+  }; }).filter((m: any) => m.id && m.phone && m.text);
+  if (!cleanRows.length) return { ok: true, imported: 0, skipped: 0 };
+
+  const phones = Array.from(new Set<string>(cleanRows.map((m: any) => m.phone)));
+  const { data: existingRows } = await db.from("conversations").select("*").eq("user_id", ownerId).in("wa_id", phones);
+  const conversations = new Map((existingRows || []).map((c: any) => [c.wa_id, c]));
+  const businessPhones = new Set(cleanRows.filter((m: any) => looksBusiness(m.text)).map((m: any) => m.phone));
+  let imported = 0, skipped = 0;
+  for (const phone of phones) {
+    const messages = cleanRows.filter((m: any) => m.phone === phone);
+    let conversation: any = conversations.get(phone);
+    // Privacy: do not create a stored history for chats with no local business signal.
+    if (!conversation && !businessPhones.has(phone)) { skipped += messages.length; continue; }
+    const latest = messages.reduce((a: any, b: any) => a.createdAt > b.createdAt ? a : b);
+    if (!conversation) {
+      const { data, error } = await db.from("conversations").insert({ user_id: ownerId, wa_id: phone, wa_jid: latest.jid, channel: "baileys", customer_name: latest.name || "WhatsApp Customer", last_message_at: latest.createdAt, ai_enabled: true, analysis_pending: false }).select("*").single();
+      if (error) throw error; conversation = data; conversations.set(phone, data);
+    }
+    const payload = messages.map((m: any) => ({ user_id: ownerId, conversation_id: conversation.id, external_message_id: `bl_${m.id}`, channel: "baileys", direction: m.fromMe ? "outbound" : "inbound", message_type: m.type, body: m.text, status: m.fromMe ? "sent" : "received", created_at: m.createdAt, metadata: { source: "whatsapp-history", historical: true } }));
+    const { data: inserted, error } = await db.from("messages").upsert(payload, { onConflict: "external_message_id", ignoreDuplicates: true }).select("id");
+    if (error) throw error;
+    imported += inserted?.length || 0;
+    if (inserted?.length) await db.from("conversations").update({ wa_jid: latest.jid || conversation.wa_jid, last_message_at: latest.createdAt > conversation.last_message_at ? latest.createdAt : conversation.last_message_at, analyzed_until: null, last_analysis_at: null, analysis_pending: false, updated_at: new Date().toISOString() }).eq("id", conversation.id).eq("user_id", ownerId);
+  }
+  return { ok: true, imported, skipped };
 }
