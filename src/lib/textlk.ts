@@ -15,10 +15,12 @@ export function normalizePhone(value: string) {
 }
 
 export function smsUnits(message: string) {
-  const unicode = /[^\x00-\x7F]/.test(message);
-  const single = unicode ? 70 : 160;
-  const multi = unicode ? 67 : 153;
-  return { unicode, characters: message.length, units: message.length <= single ? 1 : Math.ceil(message.length / multi) };
+  const basic = "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà";
+  const ext = "^{}\\[~]|€";
+  let septets=0, unicode=false;
+  for(const char of message){ if(basic.includes(char)) septets++; else if(ext.includes(char)) septets+=2; else {unicode=true;break;} }
+  const length=unicode?Array.from(message).length:septets, single=unicode?70:160, multi=unicode?67:153;
+  return { unicode, encoding:unicode?"Unicode":"GSM-7", characters:Array.from(message).length, units:length<=single?1:Math.ceil(length/multi) };
 }
 
 export function messageHash(userId: string, recipient: string, message: string) {
@@ -83,14 +85,20 @@ export function verifyDocumentToken(token: string) {
 }
 
 export const defaultTemplates = [
-  { event_type:"quotation_created", language:"english", body:"Hi {customer_name}, quotation {document_number} for LKR {total_amount} is ready: {secure_link} - Harsh Apex" },
-  { event_type:"invoice_created", language:"english", body:"Hi {customer_name}, invoice {document_number} for LKR {total_amount} is ready: {secure_link} - Harsh Apex" },
-  { event_type:"payment_received", language:"english", body:"Payment received: LKR {paid_amount}. Balance: LKR {balance}. Invoice {document_number}: {secure_link} - Harsh Apex" },
-  { event_type:"due_reminder", language:"english", body:"Reminder: LKR {balance} is due for {document_number}. View: {secure_link} - Harsh Apex" },
-  { event_type:"quotation_created", language:"singlish", body:"Hi {customer_name}, oyage quotation {document_number} LKR {total_amount} ready: {secure_link} - Harsh Apex" },
-  { event_type:"invoice_created", language:"singlish", body:"Hi {customer_name}, invoice {document_number} LKR {total_amount} ready: {secure_link} - Harsh Apex" },
-  { event_type:"quotation_created", language:"sinhala", body:"{customer_name}, ඔබගේ {document_number} මිල ගණන් පත්‍රය සූදානම්: {secure_link} - Harsh Apex" },
-  { event_type:"invoice_created", language:"sinhala", body:"{customer_name}, ඔබගේ {document_number} ඉන්වොයිසිය සූදානම්: {secure_link} - Harsh Apex" },
+  {event_type:"quotation_created",language:"english",name:"Quotation Created",category:"Billing",body:"Dear {customer_name}, your quotation {quotation_number} for LKR {total_amount} is ready. View: {secure_link} - Harsh Apex"},
+  {event_type:"invoice_created",language:"english",name:"Invoice Created",category:"Billing",body:"Dear {customer_name}, invoice {invoice_number} for LKR {total_amount} is ready. View: {secure_link} - Harsh Apex"},
+  {event_type:"advance_payment_received",language:"english",name:"Advance Payment Received",category:"Payments",body:"Thank you, {customer_name}. Your advance of LKR {paid_amount} has been received. Balance: LKR {balance}. - Harsh Apex"},
+  {event_type:"full_payment_received",language:"english",name:"Full Payment Received",category:"Payments",body:"Dear {customer_name}, your full payment of LKR {total_amount} has been received. Thank you for choosing Harsh Apex!"},
+  {event_type:"outstanding_reminder",language:"english",name:"Outstanding Payment Reminder",category:"Reminders",body:"Dear {customer_name}, your outstanding balance is LKR {balance}. Kindly arrange payment at your convenience. - Harsh Apex"},
+  {event_type:"due_reminder",language:"english",name:"Payment Due Reminder",category:"Reminders",body:"Dear {customer_name}, your payment of LKR {balance} is due on {due_date}. Thank you. - Harsh Apex"},
+  {event_type:"project_started",language:"english",name:"Project Started",category:"Projects",body:"Dear {customer_name}, your project has officially started. Our team will keep you updated throughout the process. - Harsh Apex"},
+  {event_type:"project_completed",language:"english",name:"Project Completed",category:"Projects",body:"Great news, {customer_name}! Your project is complete. Thank you for trusting Harsh Apex Digital Solutions."},
+  {event_type:"website_launched",language:"english",name:"Website Launched",category:"Projects",body:"Congratulations! Your website is officially live: {website_url}. Thank you for choosing Harsh Apex Digital Solutions."},
+  {event_type:"service_renewal",language:"english",name:"Service Renewal Reminder",category:"Reminders",body:"Dear {customer_name}, your {service_name} is due for renewal on {renewal_date}. Contact Harsh Apex for assistance."},
+  {event_type:"thank_you_general",language:"english",name:"General Customer Appreciation",category:"Thank You",body:"Thank you for choosing Harsh Apex Digital Solutions. We appreciate your trust and look forward to supporting your business growth."},
+  {event_type:"thank_you_premium",language:"english",name:"Premium Branded Thank You",category:"Thank You",body:"Thank you for trusting Harsh Apex Digital Solutions. Your success is our priority. Let's grow together! harshapex.com.lk"},
+  {event_type:"thank_you_personal",language:"english",name:"Personalized Thank You",category:"Thank You",body:"Dear {customer_name}, thank you for choosing Harsh Apex Digital Solutions. We truly appreciate your business and trust."},
+  {event_type:"thank_you_project",language:"english",name:"Project Completion Thank You",category:"Thank You",body:"Thank you for trusting Harsh Apex with your project. We wish your business continued success! harshapex.com.lk"},
 ];
 
 export function renderTemplate(template: string, values: Record<string,string|number>) {
