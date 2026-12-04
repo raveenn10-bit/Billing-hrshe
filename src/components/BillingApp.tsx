@@ -9,13 +9,14 @@ import WhatsAppLeads, { type WhatsAppLead } from "@/components/WhatsAppLeads";
 import AIAgentModule from "@/components/AIAgentModule";
 import ConversationAnalysis, { type QuotePayload } from "@/components/ConversationAnalysis";
 import KnowledgeBase from "@/components/KnowledgeBase";
+import SMSSettings from "@/components/SMSSettings";
 import { calcTotals } from "@/lib/quote-math";
 import { authPost } from "@/lib/api-client";
 import {
   BarChart3, Bot, Check, ChevronDown, CircleDollarSign, Clock3, Download, FilePlus2,
   FileText, LayoutDashboard, Menu, Plus, Printer, ReceiptText, Save, Search,
   Settings, Trash2, UserRound, UsersRound, WalletCards, X,
-  MessagesSquare, BookOpen,
+  MessagesSquare, BookOpen, MessageSquareText, Send,
 } from "lucide-react";
 
 type DocType = "Quotation" | "Advance Payment Invoice" | "Full Payment Invoice" | "Payment Receipt";
@@ -78,6 +79,7 @@ export default function BillingApp() {
     { id: 3, name: "SEO Services (3 Months) - INCLUDED", description: "3 months SEO services included at no additional charge", qty: 1, price: 0, free: true },
   ]);
   const [saving, setSaving] = useState(false);
+  const [smsLanguage, setSmsLanguage] = useState<"english"|"sinhala"|"singlish">("english");
   const [toast, setToast] = useState("");
   const invoiceRef = useRef<HTMLDivElement>(null);
 
@@ -292,6 +294,27 @@ export default function BillingApp() {
     }
   };
 
+  const smsEventFor = (documentType: DocType, amountPaid: number, documentStatus: Status) =>
+    amountPaid > 0 || documentStatus === "Paid" || documentStatus === "Partially Paid" ? "payment_received" : documentType === "Quotation" ? "quotation_created" : documentStatus === "Overdue" ? "due_reminder" : "invoice_created";
+
+  const sendSavedDocumentSms = async (document: DocumentRecord, language: "english"|"sinhala"|"singlish" = smsLanguage) => {
+    const recipient = document.snapshot?.phone || "";
+    if (!recipient) { notify("Add the customer's phone number first"); return; }
+    if (!window.confirm(`Send ${document.id} SMS to ${recipient}? This can use Text.lk credit.`)) return;
+    setSaving(true);
+    try {
+      const result = await authPost("/api/sms/send", { documentNumber: document.id, phone: recipient, language, eventType: smsEventFor(document.type, document.paid, document.status) });
+      notify(`Text.lk accepted SMS request · ${result.units} estimated unit${result.units === 1 ? "" : "s"}`);
+    } catch (error) { notify(error instanceof Error ? error.message : "SMS send failed"); }
+    finally { setSaving(false); }
+  };
+
+  const saveAndSendSms = async () => {
+    await saveDocument();
+    const effectiveStatus: Status = paid >= total && total > 0 ? "Paid" : paid > 0 ? "Partially Paid" : status;
+    await sendSavedDocumentSms({ id:effectiveNumber, customer, type, total, paid, status:effectiveStatus, date:issueDate, snapshot:{phone} });
+  };
+
   const deleteDocument = async (document: DocumentRecord) => {
     if (!user || !window.confirm(`Move ${document.id} to Backup & Restore? You can restore it later.`)) return;
     const deletedAt = new Date().toISOString();
@@ -424,7 +447,7 @@ export default function BillingApp() {
 
   const nav = [
     ["dashboard", "Dashboard", LayoutDashboard], ["create", "Create Document", FilePlus2],
-    ["documents", "Documents", ReceiptText], ["backup", "Backup & Restore", Trash2], ["customers", "Customers", UsersRound], ["leads", "WhatsApp Leads", UsersRound], ["analysis", "Conversation Analysis", MessagesSquare], ["knowledge", "Knowledge Base", BookOpen], ["ai-agent", "AI Control Center", Bot], ["settings", "Settings", Settings]
+    ["documents", "Documents", ReceiptText], ["backup", "Backup & Restore", Trash2], ["customers", "Customers", UsersRound], ["sms", "SMS Gateway", MessageSquareText], ["leads", "WhatsApp Leads", UsersRound], ["analysis", "Conversation Analysis", MessagesSquare], ["knowledge", "Knowledge Base", BookOpen], ["ai-agent", "AI Control Center", Bot], ["settings", "Settings", Settings]
   ] as const;
 
   if (!authReady) return <div className="auth-loading"><div className="auth-spinner"/><p>Connecting securely...</p></div>;
@@ -455,6 +478,7 @@ export default function BillingApp() {
         </section>}
 
         {active === "create" && <section className="page create-page">
+          <div className="sms-sendbar"><div><MessageSquareText/><span><strong>Customer SMS</strong><small>Save and send a secure document link through Text.lk</small></span></div><select value={smsLanguage} onChange={e=>setSmsLanguage(e.target.value as typeof smsLanguage)}><option value="english">English</option><option value="sinhala">සිංහල</option><option value="singlish">Singlish</option></select><button className="secondary" onClick={saveAndSendSms} disabled={saving||!phone}><Send size={17}/>{saving?"Sending…":"Send SMS"}</button></div>
           <div className="studio-toolbar"><div><span className="eyebrow">LIVE DOCUMENT BUILDER</span><h2>Create a polished document</h2></div><div>{aiContext&&<button className="primary" onClick={approveAndSend} disabled={saving}><Check size={17}/>Approve &amp; send via WhatsApp</button>}<button className="secondary" onClick={saveDocument}><Save size={17}/>Save</button><button className="primary" onClick={downloadPdf} disabled={saving}><Download size={17}/>{saving ? "Generating..." : "Download A4 PDF"}</button><button className="secondary" onClick={downloadPng} disabled={saving}><Download size={17}/>PNG</button></div></div>{aiContext&&<div className="export-note ai-note"><strong>AI quotation for {aiContext.phone}.</strong> Review every field before approving.{aiContext.warnings.map((w,i)=><span key={i}> ⚠ {w}</span>)} <button className="link-btn" onClick={()=>setAiContext(null)}>Dismiss</button></div>}<div className="export-note"><strong>A4 PDF:</strong> direct mobile download in standard 210 × 297 mm invoice size. <strong>PNG:</strong> optional high-resolution image export.</div>
           <div className="builder-layout"><div className="form-panel">
             <FormSection title="Document details"><div className="field-grid"><Field label="Document type"><select value={type} onChange={e=>setType(e.target.value as DocType)}><option>Quotation</option><option>Advance Payment Invoice</option><option>Full Payment Invoice</option><option>Payment Receipt</option></select></Field><Field label="Payment status"><select value={status} onChange={e=>setStatus(e.target.value as Status)}><option>Pending</option><option>Partially Paid</option><option>Paid</option><option>Unpaid</option><option>Overdue</option></select></Field><Field label="Issue date"><input type="date" value={issueDate} onChange={e=>setIssueDate(e.target.value)}/></Field><Field label="Due date"><input type="date" value={dueDate} onChange={e=>setDueDate(e.target.value)}/></Field><Field label="Custom document number"><input value={customNumber} onChange={e=>setCustomNumber(e.target.value)} placeholder={nextNumber}/></Field></div></FormSection>
@@ -480,6 +504,7 @@ export default function BillingApp() {
           setAiContext({ draftId: q.draftId, conversationId: q.conversationId, phone: q.phone, warnings: q.warnings });
           setActive("create"); notify("AI quotation loaded – review, then approve"); }}/>}
         {active === "knowledge" && <KnowledgeBase user={user}/>}
+        {active === "sms" && <SMSSettings/>}
         {active === "settings" && <section className="page settings-page"><div className="panel settings-panel"><PanelTitle title="Business settings" sub="Default company information securely synced to every device"/><div className="settings-grid"><Field label="Business name"><input value={businessName} onChange={e=>setBusinessName(e.target.value)}/></Field><Field label="Website"><input value={businessWebsite} onChange={e=>setBusinessWebsite(e.target.value)}/></Field><Field label="Phone"><input value={businessPhone} onChange={e=>setBusinessPhone(e.target.value)}/></Field><Field label="Email"><input type="email" value={businessEmail} onChange={e=>setBusinessEmail(e.target.value)}/></Field></div><button className="primary" onClick={saveBusinessSettings}>Save settings to cloud</button></div><AccountSecurity notify={notify}/></section>}
       </main>
     </div>
