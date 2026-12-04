@@ -130,9 +130,10 @@
 .manual-reply{display:flex;gap:8px;margin-top:10px}.manual-reply textarea{flex:1;padding:9px;border:1px solid var(--line);border-radius:10px;font:inherit;resize:vertical}
 
 /* ===== Mobile / tablet / home-screen web app fit (layout-only, no feature changes) ===== */
-html,body{max-width:100%;overflow-x:hidden}
+/* No overflow on html/body: on iOS that turns body into its own scroll box and freezes touch scrolling. Clip sideways overflow on the app shell instead (clip never creates a scroll container). */
+.app-shell{max-width:100vw;overflow-x:clip}
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
-body{overscroll-behavior-y:none;-webkit-tap-highlight-color:transparent}
+html{overscroll-behavior-y:none}body{-webkit-tap-highlight-color:transparent}
 main{min-width:0;overflow-x:clip}
 /* grid/flex children must be allowed to shrink, otherwise wide tables push the page wider than the screen */
 .grid-two>*,.cc-grid>*,.ca-grid>*,.ca-main>*,.builder-layout>*,.customer-layout>*,.stats>*,.page>*{min-width:0}
