@@ -19,7 +19,7 @@ const publicSettings = (row: any) => ({
 
 async function ensureDefaults(db: any, userId: string) {
   await db.from("sms_settings").upsert({ user_id:userId }, { onConflict:"user_id", ignoreDuplicates:true });
-  await db.from("sms_templates").upsert(defaultTemplates.map(t=>({ user_id:userId, ...t })), { onConflict:"user_id,event_type,language", ignoreDuplicates:true });
+  await db.from("sms_templates").upsert(defaultTemplates.map(t=>({ user_id:userId, ...t, is_default:true })), { onConflict:"user_id,event_type,language", ignoreDuplicates:true });
 }
 
 export async function POST(request: Request, { params }: { params: Promise<{ action: string }> }) {
@@ -49,20 +49,39 @@ export async function POST(request: Request, { params }: { params: Promise<{ act
         if (error) throw new Error(error.message);
       }
       const { data: settings } = await db.from("sms_settings").select("*").eq("user_id",user.id).single();
-      const { data: templates } = await db.from("sms_templates").select("id,event_type,language,body,enabled,updated_at").eq("user_id",user.id).order("event_type");
+      const { data: templates } = await db.from("sms_templates").select("id,event_type,language,name,category,body,enabled,favorite,is_default,updated_at").eq("user_id",user.id).order("favorite",{ascending:false}).order("name");
+      const { data: customers } = await db.from("customers").select("id,name,business_name,phone,email,website").eq("user_id",user.id).order("name").limit(500);
+      const { data: documents } = await db.from("documents").select("document_number,customer_name,document_type,total,paid,status,issue_date,snapshot").eq("user_id",user.id).is("deleted_at",null).order("created_at",{ascending:false}).limit(200);
       const sinceToday = new Date(); sinceToday.setUTCHours(0,0,0,0);
       const sinceMonth = new Date(Date.UTC(sinceToday.getUTCFullYear(),sinceToday.getUTCMonth(),1));
       const { data: logs } = await db.from("sms_logs").select("id,document_number,customer_name,recipient,event_type,language,status,sms_units,error_message,created_at,sender_id").eq("user_id",user.id).order("created_at",{ascending:false}).limit(100);
       const usage = (logs||[]).reduce((a:any,l:any)=>{ const at=new Date(l.created_at); if(at>=sinceMonth)a.month+=l.sms_units||0; if(at>=sinceToday)a.today+=l.sms_units||0; if(l.status==="failed"||l.status==="rejected")a.failed++; return a; },{today:0,month:0,failed:0});
-      return NextResponse.json({ settings:publicSettings(settings), templates:templates||[], logs:logs||[], usage, providerBalance:null, providerBalanceNote:"Text.lk balance endpoint is not documented; shown usage is recorded locally." });
+      return NextResponse.json({ settings:publicSettings(settings), templates:templates||[], customers:customers||[], documents:documents||[], logs:logs||[], usage, providerBalance:null, providerBalanceNote:"Text.lk balance endpoint is not documented; shown usage is recorded locally." });
     }
 
     if (action === "templates") {
+      if (body.deleteId) { const {error}=await db.from("sms_templates").delete().eq("user_id",user.id).eq("id",String(body.deleteId)).eq("is_default",false); if(error)throw new Error(error.message); return NextResponse.json({ok:true}); }
+      if (body.restoreDefaults) { const rows=defaultTemplates.map(t=>({user_id:user.id,...t,is_default:true,enabled:true,updated_at:new Date().toISOString()})); const {error}=await db.from("sms_templates").upsert(rows,{onConflict:"user_id,event_type,language"}); if(error)throw new Error(error.message); return NextResponse.json({ok:true}); }
       if (!Array.isArray(body.templates)) throw new Error("Templates are required");
-      const rows = body.templates.slice(0,30).map((t:any)=>({ user_id:user.id, event_type:String(t.event_type), language:String(t.language), body:String(t.body).slice(0,1000), enabled:t.enabled!==false, updated_at:new Date().toISOString() }));
+      const rows = body.templates.slice(0,200).map((t:any)=>({ user_id:user.id, event_type:String(t.event_type), language:String(t.language), name:String(t.name||t.event_type).slice(0,100), category:String(t.category||"Custom").slice(0,60), body:String(t.body).slice(0,1000), enabled:t.enabled!==false, favorite:Boolean(t.favorite), is_default:Boolean(t.is_default), updated_at:new Date().toISOString() }));
       const { error } = await db.from("sms_templates").upsert(rows,{onConflict:"user_id,event_type,language"});
       if(error) throw new Error(error.message);
       return NextResponse.json({ok:true});
+    }
+
+    if (action === "custom") {
+      const {data:settings}=await db.from("sms_settings").select("*").eq("user_id",user.id).single();
+      if(!settings?.gateway_enabled) return NextResponse.json({error:"SMS Gateway is switched off"},{status:400});
+      const token=getApiToken(settings.api_token_ciphertext); if(!token)return NextResponse.json({error:"Text.lk API token is not configured"},{status:400});
+      const message=String(body.message||"").trim(); if(!message||message.length>1000)throw new Error("Message is empty or too long");
+      if(/\{[a-z_]+\}/i.test(message))throw new Error("Resolve all dynamic variables before sending");
+      const raw:any[]=Array.isArray(body.recipients)?body.recipients:[]; const recipients:string[]=[...new Set<string>(raw.map((v:any)=>normalizePhone(String(v))))].slice(0,50);
+      if(!recipients.length)throw new Error("Select at least one recipient");
+      const estimate=smsUnits(message), totalUnits=estimate.units*recipients.length;
+      const since=new Date(Date.now()-86400000).toISOString(); const {data:day}=await db.from("sms_logs").select("sms_units").eq("user_id",user.id).gte("created_at",since).in("status",["sent","delivered","queued"]);
+      const used=(day||[]).reduce((s:number,l:any)=>s+(l.sms_units||0),0); if(used+totalUnits>settings.daily_limit)return NextResponse.json({error:"This batch exceeds the daily SMS unit limit"},{status:429});
+      const results=[]; for(const recipient of recipients){ const hash=messageHash(user.id,recipient,message); const {data:duplicate}=await db.from("sms_logs").select("id").eq("user_id",user.id).eq("message_hash",hash).in("status",["sent","delivered","queued"]).gte("created_at",since).limit(1).maybeSingle(); if(duplicate){results.push({recipient,ok:false,error:"Duplicate blocked"});continue;} const result=await sendTextLk(token,{recipient,senderId:settings.sender_id||DEMO_SENDER.id,message}); await db.from("sms_logs").insert({user_id:user.id,recipient,event_type:"custom",language:body.language||"english",message,message_hash:hash,provider_message_id:result.providerId,sender_id:settings.sender_id||DEMO_SENDER.id,status:result.ok?"sent":"failed",sms_units:estimate.units,provider_response:result.data,error_message:result.ok?null:(result.data?.message||`HTTP ${result.status}`)}); results.push({recipient,ok:result.ok,error:result.ok?null:(result.data?.message||"Rejected")}); }
+      return NextResponse.json({ok:results.some((r:any)=>r.ok),results,units:totalUnits,accepted:results.filter((r:any)=>r.ok).length,failed:results.filter((r:any)=>!r.ok).length});
     }
 
     if (action === "send" || action === "test") {
