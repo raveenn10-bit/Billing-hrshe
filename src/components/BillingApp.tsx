@@ -16,11 +16,12 @@ import {
   BarChart3, Bot, Check, ChevronDown, CircleDollarSign, Clock3, Download, FilePlus2,
   FileText, LayoutDashboard, Menu, Plus, Printer, ReceiptText, Save, Search,
   Settings, Trash2, UserRound, UsersRound, WalletCards, X,
-  MessagesSquare, BookOpen, MessageSquareText, Send,
+  MessagesSquare, BookOpen, MessageSquareText, Send, Undo2,
 } from "lucide-react";
 
 type DocType = "Quotation" | "Advance Payment Invoice" | "Full Payment Invoice" | "Payment Receipt";
 type Status = "Pending" | "Partially Paid" | "Paid" | "Unpaid" | "Overdue";
+type QuotationStage = "Draft" | "Sent" | "Accepted" | "Declined";
 type Item = { id: number; name: string; description: string; qty: number; price: number; free?: boolean };
 type DocumentRecord = { id: string; customer: string; type: DocType; total: number; paid: number; status: Status; date: string; snapshot?: any; deletedAt?: string | null };
 type CustomerRecord = { id: string; name: string; businessName: string; phone: string; email: string; website: string; address: string; notes: string; updatedAt?: string };
@@ -323,6 +324,44 @@ export default function BillingApp() {
     catch (error) { notify(error instanceof Error ? error.message : "SMS send failed"); }
   };
 
+  const updateQuotation = async (document: DocumentRecord, next: { stage: QuotationStage; status: Status; paid: number }) => {
+    if (!user) return;
+    const paidAmount = Math.max(0, Math.min(Number(next.paid) || 0, document.total));
+    const effectiveStatus: Status = paidAmount >= document.total && document.total > 0 ? "Paid" : paidAmount > 0 ? "Partially Paid" : next.status;
+    const previous = { stage: (document.snapshot?.quotationStage || "Draft") as QuotationStage, status: document.status, paid: document.paid, changedAt: new Date().toISOString() };
+    const history = [...(document.snapshot?.workflowHistory || []), previous].slice(-20);
+    const snapshot = { ...(document.snapshot || {}), quotationStage: next.stage, status: effectiveStatus, paid: paidAmount, workflowHistory: history };
+    const { error } = await supabase.from("documents").update({ status: effectiveStatus, paid: paidAmount, snapshot }).eq("document_number", document.id);
+    if (error) { notify("Quotation update failed"); return; }
+    setDocs(current => { const updated=current.map(item => item.id === document.id ? { ...item, status: effectiveStatus, paid: paidAmount, snapshot } : item); localStorage.setItem("harsh-apex-documents",JSON.stringify(updated)); return updated; });
+    notify("Quotation status confirmed");
+  };
+
+  const reverseQuotation = async (document: DocumentRecord) => {
+    if (!user) return;
+    const history = [...(document.snapshot?.workflowHistory || [])];
+    const previous = history.pop();
+    if (!previous) { notify("No previous change to restore"); return; }
+    const snapshot = { ...(document.snapshot || {}), quotationStage: previous.stage, status: previous.status, paid: previous.paid, workflowHistory: history };
+    const { error } = await supabase.from("documents").update({ status: previous.status, paid: previous.paid, snapshot }).eq("document_number", document.id);
+    if (error) { notify("Could not reverse this change"); return; }
+    setDocs(current => { const updated=current.map(item => item.id === document.id ? { ...item, status: previous.status, paid: Number(previous.paid), snapshot } : item); localStorage.setItem("harsh-apex-documents",JSON.stringify(updated)); return updated; });
+    notify("Previous quotation status restored");
+  };
+
+  const shareQuotationWhatsApp = (document: DocumentRecord) => {
+    const recipient = String(document.snapshot?.phone || "").replace(/\D/g, "").replace(/^0/, "94");
+    if (!recipient) { notify("Add the customer's WhatsApp number first"); return; }
+    const dueAmount = Math.max(document.total - document.paid, 0);
+    const message = `Dear ${document.customer}, quotation ${document.id} is ready. Total: LKR ${money(document.total)}. Paid: LKR ${money(document.paid)}. Balance: LKR ${money(dueAmount)}. - Harsh Apex`;
+    window.open(`https://wa.me/${recipient}?text=${encodeURIComponent(message)}`, "_blank", "noopener,noreferrer");
+  };
+
+  const downloadSavedDocument = (document: DocumentRecord) => {
+    editDocument(document);
+    requestAnimationFrame(() => requestAnimationFrame(() => void buildPdf("save", document.id, document.customer)));
+  };
+
   const deleteDocument = async (document: DocumentRecord) => {
     if (!user || !window.confirm(`Move ${document.id} to Backup & Restore? You can restore it later.`)) return;
     const deletedAt = new Date().toISOString();
@@ -379,7 +418,7 @@ export default function BillingApp() {
   };
 
   const downloadPdf = () => { buildPdf("save"); };
-  const buildPdf = async (mode: "save" | "base64"): Promise<string | null> => {
+  const buildPdf = async (mode: "save" | "base64", filenameNumber = effectiveNumber, filenameCustomer = customer): Promise<string | null> => {
     const element = invoiceRef.current;
     if (!element) return null;
     let result: string | null = null;
@@ -414,7 +453,7 @@ export default function BillingApp() {
       });
       const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true, putOnlyUsedFonts: true });
       pdf.addImage(canvas.toDataURL("image/jpeg", 0.96), "JPEG", 0, 0, 210, 297, undefined, "FAST");
-      if (mode === "save") { pdf.save(`${effectiveNumber}-${customer.replace(/\s+/g, "-")}-A4.pdf`); notify("Exact A4 PDF downloaded"); }
+      if (mode === "save") { pdf.save(`${filenameNumber}-${filenameCustomer.replace(/\s+/g, "-")}-A4.pdf`); notify("Exact A4 PDF downloaded"); }
       else result = pdf.output("datauristring").split(",")[1] || null;
     } catch {
       notify("PDF download failed - please try again");
@@ -455,7 +494,7 @@ export default function BillingApp() {
 
   const nav = [
     ["dashboard", "Dashboard", LayoutDashboard], ["create", "Create Document", FilePlus2],
-    ["documents", "Documents", ReceiptText], ["backup", "Backup & Restore", Trash2], ["customers", "Customers", UsersRound], ["sms", "SMS Gateway", MessageSquareText], ["leads", "WhatsApp Leads", UsersRound], ["analysis", "Conversation Analysis", MessagesSquare], ["knowledge", "Knowledge Base", BookOpen], ["ai-agent", "AI Control Center", Bot], ["settings", "Settings", Settings]
+    ["documents", "Documents", ReceiptText], ["quotations", "Quotations", FileText], ["backup", "Backup & Restore", Trash2], ["customers", "Customers", UsersRound], ["sms", "SMS Gateway", MessageSquareText], ["leads", "WhatsApp Leads", UsersRound], ["analysis", "Conversation Analysis", MessagesSquare], ["knowledge", "Knowledge Base", BookOpen], ["ai-agent", "AI Control Center", Bot], ["settings", "Settings", Settings]
   ] as const;
 
   if (!authReady) return <div className="auth-loading"><div className="auth-spinner"/><p>Connecting securely...</p></div>;
@@ -499,6 +538,7 @@ export default function BillingApp() {
         </section>}
 
         {active === "documents" && <section className="page"><div className="panel"><PanelTitle title="All documents" sub="Invoices, quotations and receipts securely saved to cloud"/><div className="search"><Search size={18}/><input placeholder="Search documents..."/></div><DocumentTable docs={docs} onEdit={editDocument} onDelete={deleteDocument} onThank={sendThankYouSms}/></div></section>}
+        {active === "quotations" && <section className="page quotation-page"><div className="quotation-heading"><div><span className="eyebrow">SALES WORKFLOW</span><h2>Quotations</h2><p>Track sent status, payments and outstanding balances. Every confirmed change can be reversed.</p></div><button className="primary" onClick={()=>{setType("Quotation");setActive("create")}}><Plus size={17}/>New quotation</button></div><div className="quotation-list">{docs.filter(d=>d.type==="Quotation").length ? docs.filter(d=>d.type==="Quotation").map(document=><QuotationCard key={document.id} document={document} onEdit={editDocument} onUpdate={updateQuotation} onReverse={reverseQuotation} onWhatsApp={shareQuotationWhatsApp} onDownload={downloadSavedDocument} onSms={sendSavedDocumentSms}/>) : <div className="panel quotation-empty"><FileText/><strong>No quotations yet</strong><span>Create your first quotation to start tracking it here.</span></div>}</div></section>}
         {active === "backup" && <section className="page backup-page"><div className="backup-heading"><div><span className="eyebrow">SAFE RECOVERY</span><h2>Backup & Restore</h2><p>Deleted invoices remain securely stored with customer, payment and item details.</p></div><span className="backup-count">{deletedDocs.length} backups</span></div><div className="panel"><PanelTitle title="Deleted invoices" sub="Restore a complete document whenever you need it"/><BackupTable docs={deletedDocs} onRestore={restoreDocument}/></div></section>}
         {active === "customers" && <CustomerDirectory customers={customers} search={customerSearch} onSearch={setCustomerSearch} draft={customerDraft} onDraft={setCustomerDraft} onSave={saveCustomer} onEdit={setCustomerDraft} onUse={useCustomer} onThank={sendThankYouSms} saving={customerSaving}/>}
         {active === "leads" && <WhatsAppLeads onQuote={(lead: WhatsAppLead) => { setCustomer(lead.business_name || lead.contact_name); setPhone("+" + lead.phone); setType("Quotation"); setItems([{ id: Date.now(), name: lead.service || "Requested Service", description: lead.summary || "", qty: 1, price: 0 }]); setActive("create"); notify("Lead details added to quotation"); }}/>} 
@@ -523,6 +563,31 @@ function Stat({icon:Icon,label,value,hint,tone}:{icon:any,label:string,value:str
 function PanelTitle({title,sub}:{title:string,sub:string}){return <div className="panel-title"><div><h3>{title}</h3><p>{sub}</p></div><button><ChevronDown size={18}/></button></div>}
 function FormSection({title,children}:{title:string,children:React.ReactNode}){return <div className="form-section"><h3>{title}</h3>{children}</div>}
 function Field({label,children}:{label:string,children:React.ReactNode}){return <label className="field"><span>{label}</span>{children}</label>}
+function QuotationCard({document,onEdit,onUpdate,onReverse,onWhatsApp,onDownload,onSms}:{document:DocumentRecord;onEdit:(document:DocumentRecord)=>void;onUpdate:(document:DocumentRecord,next:{stage:QuotationStage;status:Status;paid:number})=>void;onReverse:(document:DocumentRecord)=>void;onWhatsApp:(document:DocumentRecord)=>void;onDownload:(document:DocumentRecord)=>void;onSms:(document:DocumentRecord)=>void}){
+  const [open,setOpen]=useState(false);
+  const [stage,setStage]=useState<QuotationStage>((document.snapshot?.quotationStage||"Draft") as QuotationStage);
+  const [paymentStatus,setPaymentStatus]=useState<Status>(document.status);
+  const [paidAmount,setPaidAmount]=useState(document.paid);
+  useEffect(()=>{setStage((document.snapshot?.quotationStage||"Draft") as QuotationStage);setPaymentStatus(document.status);setPaidAmount(document.paid)},[document]);
+  const balance=Math.max(document.total-document.paid,0);
+  return <article className={`quotation-card ${open?"open":""}`}>
+    <button className="quotation-summary" onClick={()=>setOpen(value=>!value)} aria-expanded={open}>
+      <span className="quotation-icon"><FileText/></span><span className="quotation-main"><strong>{document.id}</strong><small>{document.customer} · {document.date}</small></span>
+      <span className="quotation-money"><strong>LKR {money(document.total)}</strong><small>Due LKR {money(balance)}</small></span>
+      <span className={`badge ${document.status.toLowerCase().replace(" ","-")}`}>{document.status}</span><span className="quotation-stage">{document.snapshot?.quotationStage||"Draft"}</span><ChevronDown className="quotation-chevron"/>
+    </button>
+    {open&&<div className="quotation-details">
+      <div className="quotation-fields">
+        <Field label="Quotation progress"><select value={stage} onChange={e=>setStage(e.target.value as QuotationStage)}><option>Draft</option><option>Sent</option><option>Accepted</option><option>Declined</option></select></Field>
+        <Field label="Payment status"><select value={paymentStatus} onChange={e=>{const value=e.target.value as Status;setPaymentStatus(value);if(value==="Paid")setPaidAmount(document.total);else if(value==="Partially Paid"&&paidAmount===0)setPaidAmount(document.total/2);else if(value==="Pending"||value==="Unpaid")setPaidAmount(0)}}><option>Pending</option><option>Unpaid</option><option>Partially Paid</option><option>Paid</option><option>Overdue</option></select></Field>
+        <Field label="Paid amount (LKR)"><input type="number" min="0" max={document.total} value={paidAmount} onChange={e=>setPaidAmount(Number(e.target.value))}/></Field>
+        <div className="quotation-balance"><span>Outstanding balance</span><strong>LKR {money(Math.max(document.total-paidAmount,0))}</strong></div>
+      </div>
+      <div className="quotation-confirm"><button className="primary" onClick={()=>onUpdate(document,{stage,status:paymentStatus,paid:paidAmount})}><Check size={16}/>Confirm changes</button><button className="secondary" disabled={!document.snapshot?.workflowHistory?.length} onClick={()=>onReverse(document)}><Undo2 size={16}/>Reverse last change</button></div>
+      <div className="quotation-quick"><button onClick={()=>onWhatsApp(document)}><MessagesSquare/>WhatsApp</button><button onClick={()=>onDownload(document)}><Download/>Save PDF</button><button onClick={()=>onSms(document)}><MessageSquareText/>Send SMS</button><button onClick={()=>onEdit(document)}><FileText/>Full edit</button></div>
+    </div>}
+  </article>
+}
 function DocumentTable({docs,onEdit,onDelete,onThank}:{docs:DocumentRecord[];onEdit:(document:DocumentRecord)=>void;onDelete?:(document:DocumentRecord)=>void;onThank?:(phone:string,name:string)=>void}){return <div className="table-wrap"><table><thead><tr><th>Document</th><th>Customer</th><th>Total</th><th>Status</th><th>Date</th><th>Action</th></tr></thead><tbody>{docs.map(d=><tr key={d.id}><td><strong>{d.id}</strong><small>{d.type}</small></td><td>{d.customer}</td><td>LKR {money(d.total)}</td><td><span className={`badge ${d.status.toLowerCase().replace(" ","-")}`}>{d.status}</span></td><td>{d.date}</td><td><div className="document-actions"><button className="edit-action" onClick={()=>onEdit(d)}>Edit</button>{d.status==="Paid"&&onThank&&d.snapshot?.phone&&<button className="edit-action" onClick={()=>onThank(d.snapshot.phone,d.customer)}><MessageSquareText size={14}/>Thank You</button>}{onDelete&&<button className="delete-action" onClick={()=>onDelete(d)}><Trash2 size={14}/>Delete</button>}</div></td></tr>)}</tbody></table></div>}
 function BackupTable({docs,onRestore}:{docs:DocumentRecord[];onRestore:(document:DocumentRecord)=>void}){return docs.length?<div className="table-wrap"><table><thead><tr><th>Document</th><th>Customer</th><th>Total</th><th>Deleted</th><th>Recovery</th></tr></thead><tbody>{docs.map(d=><tr key={d.id}><td><strong>{d.id}</strong><small>{d.type}</small></td><td><strong>{d.customer}</strong><small>{d.snapshot?.phone||d.snapshot?.email||"Customer details included"}</small></td><td>LKR {money(d.total)}</td><td>{d.deletedAt?new Date(d.deletedAt).toLocaleDateString("en-LK"):"-"}</td><td><button className="restore-action" onClick={()=>onRestore(d)}><Save size={14}/>Restore invoice</button></td></tr>)}</tbody></table></div>:<div className="backup-empty"><Trash2/><strong>No deleted invoices</strong><span>Deleted documents will appear here and remain available for recovery.</span></div>}
 function CustomerDirectory({customers,search,onSearch,draft,onDraft,onSave,onEdit,onUse,onThank,saving}:{customers:CustomerRecord[];search:string;onSearch:(value:string)=>void;draft:CustomerRecord;onDraft:React.Dispatch<React.SetStateAction<CustomerRecord>>;onSave:()=>void;onEdit:(customer:CustomerRecord)=>void;onUse:(customer:CustomerRecord)=>void;onThank:(phone:string,name:string)=>void;saving:boolean}){
