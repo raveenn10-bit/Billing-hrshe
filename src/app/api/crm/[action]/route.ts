@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin, requireUser } from "@/lib/supabase-admin";
-import { analyzeConversation, generateQuotation, getSettings } from "@/lib/crm-intel";
+import { analyzeConversation, generateQuotation } from "@/lib/crm-intel";
 import { cancelPendingAutoReplies } from "@/lib/auto-reply";
 
 export const runtime = "nodejs";
@@ -19,13 +19,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ act
       return NextResponse.json(await analyzeConversation(db, user.id, body.conversationId, { full: Boolean(body.full) }));
     }
     if (action === "history") {
-      const s = await getSettings(db, user.id);
-      if (!s.history_analysis) return NextResponse.json({ error: "Enable Historical Conversation Analysis in AI Control Center first" }, { status: 400 });
-      // Only stored, non-ignored chats that were never analysed. Personal chats get classified and ignored.
-      const { data } = await db.from("conversations").select("id").eq("user_id", user.id).eq("ignored", false).is("last_analysis_at", null).order("last_message_at", { ascending: false }).limit(Math.min(5, Number(body.limit) || 3));
-      const results = [];
-      for (const c of data || []) results.push(await analyzeConversation(db, user.id, c.id, { full: true }));
-      return NextResponse.json({ ok: true, analysed: results.length, results });
+      return NextResponse.json({ error: "Manual analysis only. Select one conversation and click Analyze." }, { status: 400 });
     }
     if (action === "quotation") {
       if (typeof body.profileId !== "string") return NextResponse.json({ error: "profileId required" }, { status: 400 });
