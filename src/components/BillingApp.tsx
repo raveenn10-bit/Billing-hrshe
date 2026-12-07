@@ -712,6 +712,13 @@ function AuthScreen(){
 type BusinessExpense = {id:string;expense_date:string;category:string;reason:string;amount:number};
 function ReportsSection({userId,docs,onCost}:{userId:string;docs:DocumentRecord[],onCost:(doc:DocumentRecord,cost:number)=>Promise<boolean>}){
   const [month,setMonth]=useState(()=>new Date(Date.now()+5.5*3600000).toISOString().slice(0,7));
+  const [from,setFrom]=useState(""),[to,setTo]=useState("");
+  const [rangeMode,setRangeMode]=useState(false);
+  const [reportKind,setReportKind]=useState("full");
+  const [exportBusy,setExportBusy]=useState(false),[exportError,setExportError]=useState("");
+  const rangeValid=!rangeMode||!!from&&!!to&&from<=to;
+  const inPeriod=(date:string)=>rangeValid&&(rangeMode?date>=from&&date<=to:!month||date.startsWith(month));
+  const periodLabel=rangeMode?from+" to "+to:month||"All time";
   const [query,setQuery]=useState("");
   const [filter,setFilter]=useState("all");
   const [costs,setCosts]=useState<Record<string,string>>({});
@@ -731,12 +738,12 @@ function ReportsSection({userId,docs,onCost}:{userId:string;docs:DocumentRecord[
   useEffect(()=>{void loadExpenses();},[userId]);
   const saveExpense=async()=>{const amount=Number(expenseDraft.amount);if(!expenseDraft.expense_date||!expenseDraft.category.trim()||!expenseDraft.reason.trim()||!Number.isFinite(amount)||amount<=0||amount>999999999999.99){setExpenseError("Enter a date, category, reason and valid positive amount.");return;}setExpenseBusy(true);setExpenseError("");try{const payload={expense_date:expenseDraft.expense_date,category:expenseDraft.category.trim(),reason:expenseDraft.reason.trim(),amount:Math.round(amount*100)/100};const result=expenseEdit?await supabase.from("business_expenses").update(payload).eq("user_id",userId).eq("id",expenseEdit).select("id").single():await supabase.from("business_expenses").insert({...payload,user_id:userId}).select("id").single();if(result.error)throw result.error;setExpenseDraft(freshExpense());setExpenseEdit("");await loadExpenses();}catch{setExpenseError("Could not save expense. Check your connection and try again.");}finally{setExpenseBusy(false);}};
   const deleteExpense=async(id:string)=>{if(!window.confirm("Delete this expense record?"))return;setExpenseBusy(true);setExpenseError("");try{const {error}=await supabase.from("business_expenses").delete().eq("id",id).eq("user_id",userId).select("id").single();if(error)throw error;if(expenseEdit===id){setExpenseEdit("");setExpenseDraft(freshExpense());}await loadExpenses();}catch{setExpenseError("Could not delete expense.");}finally{setExpenseBusy(false);}};
-  const periodExpenses=expenses.filter(e=>!month||e.expense_date.startsWith(month));
+  const periodExpenses=expenses.filter(e=>inPeriod(e.expense_date));
   const displayedExpenses=expenseDayOnly?todayExpenses:periodExpenses;
   const operatingExpenses=periodExpenses.reduce((sum,e)=>sum+e.amount,0);
   const expenseCategories=Array.from(periodExpenses.reduce((m,e)=>m.set(e.category,(m.get(e.category)||0)+e.amount),new Map<string,number>()).entries()).sort((a,b)=>b[1]-a[1]);
   const fmt=(n:number)=>"LKR "+new Intl.NumberFormat("en-LK",{maximumFractionDigits:2}).format(n);
-  const cohort=docs.filter(d=>!d.deletedAt&&(!month||d.date?.startsWith(month)));
+  const cohort=docs.filter(d=>!d.deletedAt&&inPeriod(d.date||""));
   const bills=cohort.filter(d=>d.type==="Advance Payment Invoice"||d.type==="Full Payment Invoice"||(d.type==="Quotation"&&d.snapshot?.quotationStage!=="Declined"&&(d.snapshot?.quotationStage==="Accepted"||d.paid>0)));
   const total=bills.reduce((a,d)=>a+d.total,0), received=bills.reduce((a,d)=>a+d.paid,0), due=bills.reduce((a,d)=>a+Math.max(0,d.total-d.paid),0);
   const hasCost=(d:DocumentRecord)=>typeof d.snapshot?.reportCost==="number"&&Number.isFinite(d.snapshot.reportCost)&&d.snapshot.reportCost>=0;
@@ -746,10 +753,65 @@ function ReportsSection({userId,docs,onCost}:{userId:string;docs:DocumentRecord[
   const pipeline=cohort.filter(d=>d.type==="Quotation"&&!bills.includes(d)&&d.snapshot?.quotationStage!=="Declined");
   const rows=bills.filter(d=>(!query||[d.customer,d.id,d.snapshot?.phone].some(v=>String(v||"").toLowerCase().includes(query.toLowerCase())))&&(filter==="all"||(filter==="paid"?d.paid>=d.total:filter==="partial"?d.paid>0&&d.paid<d.total:d.paid===0)));
   const groups=Array.from(bills.reduce((m,d)=>{const phone=String(d.snapshot?.phone||"").replace(/\D/g,"").replace(/^0/,"94");const key=phone||d.customer.trim().toLowerCase();const x=m.get(key)||{name:d.customer,total:0,paid:0,due:0};x.total+=d.total;x.paid+=d.paid;x.due+=Math.max(0,d.total-d.paid);m.set(key,x);return m;},new Map<string,{name:string,total:number,paid:number,due:number}>()).values()).sort((a,b)=>b.due-a.due);
-  const exportCsv=()=>{const cell=(v:unknown)=>{let t=String(v??"");if(/^[=+@\-\t\r\n]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"';};const csv=[["Document","Customer","Date","Type","Total LKR","Paid LKR","Due LKR","Cost LKR","Estimated profit LKR"],...rows.map(d=>[d.id,d.customer,d.date,d.type,d.total,d.paid,Math.max(0,d.total-d.paid),hasCost(d)?d.snapshot.reportCost:"",hasCost(d)?d.total-d.snapshot.reportCost:""]),[],["Expense date","Category","Reason","Amount LKR"],...periodExpenses.map(e=>[e.expense_date,e.category,e.reason,e.amount]),[],["Operating expenses",expenseReady?operatingExpenses:"Unavailable"],["Estimated net profit",expenseReady&&complete?total-recordedCosts-operatingExpenses:"Unavailable"],["Estimated cash remaining",expenseReady&&complete?received-recordedCosts-operatingExpenses:"Unavailable"]].map(row=>row.map(cell).join(",")).join("\r\n");const url=URL.createObjectURL(new Blob(["\uFEFF",csv],{type:"text/csv;charset=utf-8"}));const a=document.createElement("a");a.href=url;a.download="harsh-apex-reports-"+(month||"all")+".csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+  const paidBills=bills.filter(d=>d.total>0&&d.paid>=d.total);
+  const partialBills=bills.filter(d=>d.paid>0&&d.paid<d.total);
+  const unpaidBills=bills.filter(d=>d.paid<=0);
+  const history=Array.from(expenses.reduce((m,e)=>{const k=e.expense_date.slice(0,7);const v=m.get(k)||{amount:0,count:0};v.amount+=e.amount;v.count++;m.set(k,v);return m;},new Map<string,{amount:number,count:number}>()).entries()).sort((a,b)=>b[0].localeCompare(a[0]));
+  const exportReport=async(format:"pdf"|"png"|"print")=>{
+    if(!rangeValid||!expenseReady||exportBusy)return;
+    const printWindow=format==="print"?window.open("","_blank"):null;
+    if(format==="print"&&!printWindow){setExportError("Pop-up blocked. Download the PDF and print it instead.");return;}
+    setExportBusy(true);setExportError("");
+    let root:HTMLDivElement|null=null;
+    try{
+      const {default:html2canvas}=await import("html2canvas");
+      const {jsPDF}=await import("jspdf");
+      root=document.createElement("div");root.style.cssText="position:absolute;left:-12000px;top:0;width:794px;background:#fff;color:#17263b;font-family:Arial,sans-serif;font-size:12px;line-height:1.5;";
+      document.body.appendChild(root);
+      await document.fonts.ready;
+      const el=(tag:string,content?:string,style?:string)=>{const x=document.createElement(tag);if(content!==undefined)x.textContent=content;if(style)x.style.cssText=style;return x;};
+      const pages:HTMLElement[]=[];
+      let page:HTMLElement,body:HTMLElement;
+      const newPage=()=>{page=el("div",undefined,"width:794px;height:1123px;box-sizing:border-box;padding:36px;background:#fff;position:relative;overflow:hidden;color:#17263b;font-family:Arial,sans-serif;");const head=el("div",undefined,"border-bottom:3px solid #0d7180;padding-bottom:14px;margin-bottom:18px;");head.append(el("div","HARSH APEX DIGITAL SOLUTIONS","font-weight:800;font-size:19px;color:#0d7180;letter-spacing:1px;"),el("div",reportKind==="expenses"?"EXPENSE REPORT":reportKind==="projects"?"PROJECT & PAYMENT REPORT":"BUSINESS FINANCIAL REPORT","font-size:23px;font-weight:800;margin-top:6px;"),el("div","Period: "+periodLabel+"  |  Generated: "+expenseToday+"  |  Currency: LKR","font-size:11px;color:#536174;"));page.append(head);body=el("div");page.append(body);page.append(el("div","Confidential • Harsh Apex Digital Solutions | Page "+(pages.length+1),"position:absolute;bottom:22px;left:36px;right:36px;border-top:1px solid #d5dee7;padding-top:8px;font-size:10px;color:#536174;"));root!.append(page);pages.push(page);};
+      newPage();
+      const fits=()=>body.getBoundingClientRect().bottom-page.getBoundingClientRect().top<1065;
+      const block=(title:string,headers:string[],records:string[][])=>{
+        const makeTable=()=>{const section=el("div",undefined,"margin:0 0 14px;");section.append(el("h3",title,"font-size:15px;margin:0 0 7px;color:#0d7180;font-weight:700;"));const table=el("table",undefined,"width:100%;border-collapse:collapse;table-layout:fixed;font-size:10.5px;");const thead=el("thead");const tr=el("tr");headers.forEach(h=>tr.append(el("th",h,"background:#e6eff3;text-align:left;padding:7px 5px;overflow-wrap:anywhere;color:#17394a;")));thead.append(tr);table.append(thead);const tbody=el("tbody");table.append(tbody);section.append(table);body.append(section);return {section,tbody};};
+        let current=makeTable();if(!fits()){current.section.remove();newPage();current=makeTable();}
+        const data=records.length?records:[["No records"]];
+        data.forEach((values,index)=>{const row=el("tr");values.forEach(v=>row.append(el("td",v,"padding:6px 5px;border-bottom:1px solid #e0e6ed;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere;background:"+(index%2?"#f5f8fa":"#fff")+";")));current.tbody.append(row);if(!fits()){row.remove();if(!current.tbody.children.length)current.section.remove();newPage();current=makeTable();current.tbody.append(row);if(!fits())throw Error("A report row is too large to fit on an A4 page.");}});
+      };
+      const moneyText=(n:number)=>new Intl.NumberFormat("en-LK",{minimumFractionDigits:2,maximumFractionDigits:2}).format(n);
+      const summaryRows:string[][]=[];
+      if(reportKind!=="expenses")summaryRows.push(["Project / invoice total",moneyText(total)],["Recorded payments",moneyText(received)],["Outstanding",moneyText(due)],["Fully paid documents",String(paidBills.length)],["Partially paid documents",String(partialBills.length)],["Unpaid documents",String(unpaidBills.length)],["Recorded direct costs",moneyText(recordedCosts)+(complete?"":" (incomplete)")],["Estimated gross project profit",complete?moneyText(total-recordedCosts):"Unavailable"]);
+      if(reportKind!=="projects")summaryRows.push(["Operating expenses",moneyText(operatingExpenses)]);
+      if(reportKind==="full")summaryRows.push(["Estimated net profit",complete?moneyText(total-recordedCosts-operatingExpenses):"Unavailable"],["Estimated cash remaining",complete?moneyText(received-recordedCosts-operatingExpenses):"Unavailable"]);
+      block("Financial summary",["Metric","Value (LKR / count)"],summaryRows);
+      if(reportKind!=="expenses"){
+        block("Project & payment breakdown",["Date / document","Customer / project","Full price","Paid","Due","Payment status"],bills.map(d=>[d.date+"\n"+d.id,d.customer+"\n"+String(d.snapshot?.items?.[0]?.name||""),moneyText(d.total),moneyText(d.paid),moneyText(Math.max(0,d.total-d.paid)),d.total>0&&d.paid>=d.total?"Fully paid":d.paid>0?"Partial":"Unpaid"]));
+        block("Fully paid documents",["Date","Customer / document","Full price","Received"],paidBills.map(d=>[d.date,d.customer+"\n"+d.id,moneyText(d.total),moneyText(d.paid)]));
+        block("Customer balances",["Customer","Total","Paid","Due"],groups.map(g=>[g.name,moneyText(g.total),moneyText(g.paid),moneyText(g.due)]));
+        block("Open quotations & separate receipts",["Record type","Count","Amount"],[["Open quotations",String(pipeline.length),moneyText(pipeline.reduce((a,d)=>a+d.total,0))],["Standalone receipts",String(receipts.length),moneyText(receipts.reduce((a,d)=>a+d.paid,0))]]);
+      }
+      if(reportKind!=="projects"){
+        block("Expense category breakdown",["Category","Total (LKR)"],expenseCategories.map(([c,a])=>[c,moneyText(a)]));
+        block("Expense history",["Date","Category","Reason / description","Amount (LKR)"],[...periodExpenses].sort((a,b)=>a.expense_date.localeCompare(b.expense_date)).map(e=>[e.expense_date,e.category,e.reason,moneyText(e.amount)]));
+      }
+      block("Report notes",["Basis and limitations"],[["Dates refer to document issue dates and expense dates. Recorded payments are cumulative amounts against selected documents, not a dated cash ledger. Fully paid does not establish project completion. Separate invoices for the same project may overlap; standalone receipts and open quotes are excluded from project totals. Net profit is an estimate before tax and requires all direct costs."]]);
+      const filename="harsh-apex-"+reportKind+"-"+periodLabel.replace(/[^0-9a-z-]+/gi,"-");
+      const pdf=new jsPDF({orientation:"portrait",unit:"mm",format:"a4"});
+      const download=(canvas:HTMLCanvasElement,name:string)=>{const a=document.createElement("a");a.download=name;a.href=canvas.toDataURL("image/png");a.click();};
+      for(let i=0;i<pages.length;i++){const canvas=await html2canvas(pages[i],{scale:2,backgroundColor:"#ffffff",logging:false,useCORS:true});if(format==="png"){download(canvas,filename+(pages.length>1?"-page-"+(i+1):"")+".png");}else{if(i)pdf.addPage();pdf.addImage(canvas.toDataURL("image/jpeg",0.96),"JPEG",0,0,210,297);}}
+      if(format==="pdf")pdf.save(filename+".pdf");
+      else if(format==="print"&&printWindow)printWindow.location.href=pdf.output("bloburl").toString();
+    }catch(e){printWindow?.close();setExportError(e instanceof Error?e.message:"Report export failed");}finally{root?.remove();setExportBusy(false);}
+  };
+  const exportCsv=()=>{const cell=(v:unknown)=>{let t=String(v??"");if(/^[=+@\-\t\r\n]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"';};const csv=[["Document","Customer","Date","Type","Total LKR","Paid LKR","Due LKR","Cost LKR","Estimated profit LKR"],...rows.map(d=>[d.id,d.customer,d.date,d.type,d.total,d.paid,Math.max(0,d.total-d.paid),hasCost(d)?d.snapshot.reportCost:"",hasCost(d)?d.total-d.snapshot.reportCost:""]),[],["Expense date","Category","Reason","Amount LKR"],...periodExpenses.map(e=>[e.expense_date,e.category,e.reason,e.amount]),[],["Operating expenses",expenseReady?operatingExpenses:"Unavailable"],["Estimated net profit",expenseReady&&complete?total-recordedCosts-operatingExpenses:"Unavailable"],["Estimated cash remaining",expenseReady&&complete?received-recordedCosts-operatingExpenses:"Unavailable"]].map(row=>row.map(cell).join(",")).join("\r\n");const url=URL.createObjectURL(new Blob(["\uFEFF",csv],{type:"text/csv;charset=utf-8"}));const a=document.createElement("a");a.href=url;a.download="harsh-apex-reports-"+periodLabel.replace(/[^0-9a-z-]+/gi,"-")+".csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
   return <section className="page">
-    <div className="welcome"><div><span className="eyebrow">FINANCIAL INTELLIGENCE</span><h2>Reports &amp; Profit</h2><p>Track project values, collections, outstanding balances and direct costs.</p></div><button onClick={exportCsv}><Download size={18}/>Export CSV</button></div>
-    <div className="panel" style={{display:"flex",gap:12,flexWrap:"wrap",alignItems:"end"}}><label style={{display:"grid",gap:6}}>Report month<input aria-label="Report month" type="month" value={month} onChange={e=>setMonth(e.target.value)}/></label><button className="secondary" onClick={()=>setMonth("")}>All time</button><button className="secondary" onClick={()=>setMonth(today.slice(0,7))}>This month</button></div>
+    <div className="welcome"><div><span className="eyebrow">FINANCIAL INTELLIGENCE</span><h2>Reports &amp; Profit</h2><p>Track project values, collections, outstanding balances and direct costs.</p></div><button onClick={exportCsv} disabled={!rangeValid||!expenseReady}><Download size={18}/>Export CSV</button></div>
+    <div className="panel" style={{display:"flex",gap:12,flexWrap:"wrap",alignItems:"end"}}><label style={{display:"grid",gap:6}}>Report month<input aria-label="Report month" type="month" value={month} onChange={e=>{setMonth(e.target.value);setRangeMode(false);}}/></label><button className="secondary" onClick={()=>{setMonth("");setRangeMode(false);}}>All time</button><button className="secondary" onClick={()=>{setMonth(expenseToday.slice(0,7));setRangeMode(false);}}>This month</button><button className="secondary" onClick={()=>{setFrom(expenseToday.slice(0,7)+"-01");setTo(expenseToday);setRangeMode(true);}}>Custom date range</button>{rangeMode&&<><label>From <input aria-label="From date" type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>To <input aria-label="To date" type="date" value={to} onChange={e=>setTo(e.target.value)}/></label></>}{!rangeValid&&<p role="alert">Select a valid date range.</p>}</div>
+    <div className="panel"><PanelTitle title="Download & print reports" sub={"Selected period: "+periodLabel}/><div style={{display:"flex",gap:10,flexWrap:"wrap",alignItems:"center"}}><select aria-label="Report type" value={reportKind} onChange={e=>setReportKind(e.target.value)}><option value="full">Full financial report</option><option value="expenses">Expense report</option><option value="projects">Project & payment report</option></select><button className="primary" disabled={!rangeValid||!expenseReady||exportBusy} onClick={()=>void exportReport("pdf")}><Download size={16}/>Download A4 PDF</button><button className="secondary" disabled={!rangeValid||!expenseReady||exportBusy} onClick={()=>void exportReport("png")}><Download size={16}/>Download PNG</button><button className="secondary" disabled={!rangeValid||!expenseReady||exportBusy} onClick={()=>void exportReport("print")}><Printer size={16}/>Open printable PDF</button></div>{exportBusy&&<p role="status">Generating report…</p>}{exportError&&<p role="alert">{exportError}</p>}<small>Multi-page PNG reports download as separate numbered pages. PDF includes every page.</small></div>
+    <div className="panel"><PanelTitle title="Monthly expense history" sub="Select any month to view its full expense and financial records"/><div style={{overflowX:"auto"}}><table style={{width:"100%",minWidth:400,textAlign:"left"}}><thead><tr><th>Month</th><th>Entries</th><th>Total expenses</th><th>View</th></tr></thead><tbody>{history.map(([m,v])=><tr key={m}><td>{m}</td><td>{v.count}</td><td>{fmt(v.amount)}</td><td><button className="secondary" onClick={()=>{setMonth(m);setRangeMode(false);setExpenseDayOnly(false);}}>View month</button></td></tr>)}{!history.length&&<tr><td colSpan={4}>{expenseReady?"No expense history":"Loading expenses"}</td></tr>}</tbody></table></div></div>
     <div className="stats">
       <Stat icon={CircleDollarSign} label="Project value" value={fmt(total)} hint="Invoices + accepted / paid quotes" tone="blue"/>
       <Stat icon={WalletCards} label="Recorded payments" value={fmt(received)} hint="Against documents in period" tone="green"/>
