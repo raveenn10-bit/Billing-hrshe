@@ -85,6 +85,10 @@ export function verifyDocumentToken(token: string) {
 }
 
 export const defaultTemplates = [
+  {"event_type":"christmas_special_offer_2026","language":"english","name":"Christmas Special Offer","category":"Christmas 2026","body":"Christmas Special! Get exclusive festive offers on Websites, POS, ERP & Digital Solutions. Contact Harsh Apex Digital Solutions today! 0770663154"},
+  {"event_type":"christmas_premium_offer_2026","language":"english","name":"Premium Christmas Promotion","category":"Christmas 2026","body":"Celebrate Christmas with a digital upgrade! Unlock festive offers for your business with Harsh Apex Digital Solutions. Call 0770663154."},
+  {"event_type":"christmas_customer_wishes_2026","language":"english","name":"Existing Customer Christmas Wishes","category":"Christmas 2026","body":"Merry Christmas! Thank you for trusting Harsh Apex Digital Solutions. Wishing you and your business a joyful and successful festive season!"},
+  {"event_type":"christmas_sinhala_offer_2026","language":"sinhala","name":"Sinhala Christmas Offer","category":"Christmas 2026","body":"මෙවර නත්තලට ඔබේ ව්‍යාපාරය Digital කරමු! Website, POS සහ ERP සඳහා විශේෂ නත්තල් දීමනා. Harsh Apex Digital Solutions - 0770663154"},
   {event_type:"quotation_created",language:"english",name:"Quotation Created",category:"Billing",body:"Dear {customer_name}, your quotation {quotation_number} for LKR {total_amount} is ready. View: {secure_link} - Harsh Apex"},
   {event_type:"invoice_created",language:"english",name:"Invoice Created",category:"Billing",body:"Dear {customer_name}, invoice {invoice_number} for LKR {total_amount} is ready. View: {secure_link} - Harsh Apex"},
   {event_type:"advance_payment_received",language:"english",name:"Advance Payment Received",category:"Payments",body:"Thank you, {customer_name}. Your advance of LKR {paid_amount} has been received. Balance: LKR {balance}. - Harsh Apex"},
