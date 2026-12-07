@@ -26,6 +26,15 @@ type Item = { id: number; name: string; description: string; qty: number; price:
 type DocumentRecord = { id: string; customer: string; type: DocType; total: number; paid: number; status: Status; date: string; snapshot?: any; deletedAt?: string | null };
 type CustomerRecord = { id: string; name: string; businessName: string; phone: string; email: string; website: string; address: string; notes: string; updatedAt?: string };
 
+// Shared financial scope: receipts and unaccepted quotes are not additional project revenue.
+function financialDocuments(docs:DocumentRecord[]) {
+  return docs.filter(d=>!d.deletedAt&&(d.type==="Advance Payment Invoice"||d.type==="Full Payment Invoice"||(d.type==="Quotation"&&d.snapshot?.quotationStage!=="Declined"&&(d.snapshot?.quotationStage==="Accepted"||d.paid>0))));
+}
+function financialTotals(docs:DocumentRecord[]) {
+  const bills=financialDocuments(docs);
+  return {bills,total:bills.reduce((a,d)=>a+d.total,0),received:bills.reduce((a,d)=>a+d.paid,0),due:bills.reduce((a,d)=>a+Math.max(0,d.total-d.paid),0)};
+}
+
 const money = (value: number) => new Intl.NumberFormat("en-LK", { maximumFractionDigits: 0 }).format(value || 0);
 const today = new Date().toISOString().slice(0, 10);
 
@@ -525,11 +534,11 @@ export default function BillingApp() {
         <header className="topbar"><button className="menu" onClick={() => setMobileMenu(true)}><Menu/></button><div><h1>{active === "create" ? "Document Studio" : active[0].toUpperCase() + active.slice(1)}</h1><p>Harsh Apex Digital Solutions</p></div><button className="primary" onClick={() => setActive("create")}><Plus size={18}/>New Document</button></header>
 
         {active === "dashboard" && <section className="page dashboard-page">
-          <div className="welcome"><div><span className="eyebrow">BUSINESS OVERVIEW</span><h2>Good day, Chamilka.</h2><p>Track every quotation, invoice and payment from one clean workspace.</p></div><button onClick={() => setActive("create")}><FilePlus2/>Create document</button></div>
+          <div className="welcome"><div><span className="eyebrow">BUSINESS OVERVIEW</span><h2>Good day, Chamilka.</h2><p>All-time confirmed document totals. Open quotations and standalone receipts are excluded from these totals; see Reports for separate breakdowns.</p></div><button onClick={() => setActive("create")}><FilePlus2/>Create document</button></div>
           <div className="stats">
-            <Stat icon={CircleDollarSign} label="Total invoiced" value={`LKR ${money(docs.reduce((s,d)=>s+d.total,0))}`} hint="All documents" tone="blue"/>
-            <Stat icon={WalletCards} label="Payments received" value={`LKR ${money(docs.reduce((s,d)=>s+d.paid,0))}`} hint="Recorded payments" tone="green"/>
-            <Stat icon={Clock3} label="Outstanding" value={`LKR ${money(docs.reduce((s,d)=>s+Math.max(d.total-d.paid,0),0))}`} hint="Pending collection" tone="amber"/>
+            <Stat icon={CircleDollarSign} label="Project value" value={`LKR ${money(financialTotals(docs).total)}`} hint="All time · confirmed documents" tone="blue"/>
+            <Stat icon={WalletCards} label="Payments received" value={`LKR ${money(financialTotals(docs).received)}`} hint="All time · confirmed documents" tone="green"/>
+            <Stat icon={Clock3} label="Outstanding" value={`LKR ${money(financialTotals(docs).due)}`} hint="All time · pending collection" tone="amber"/>
             <Stat icon={FileText} label="Documents" value={String(docs.length)} hint="Invoices & quotations" tone="purple"/>
             <Stat icon={UsersRound} label="Customers" value={String(customers.length)} hint="Saved contacts" tone="cyan"/>
           </div>
@@ -711,7 +720,7 @@ function AuthScreen(){
 
 type BusinessExpense = {id:string;expense_date:string;category:string;reason:string;amount:number};
 function ReportsSection({userId,docs,onCost}:{userId:string;docs:DocumentRecord[],onCost:(doc:DocumentRecord,cost:number)=>Promise<boolean>}){
-  const [month,setMonth]=useState(()=>new Date(Date.now()+5.5*3600000).toISOString().slice(0,7));
+  const [month,setMonth]=useState("");
   const [from,setFrom]=useState(""),[to,setTo]=useState("");
   const [rangeMode,setRangeMode]=useState(false);
   const sections=[["profit","Gross Profit"],["net","Net Profit"],["expenses","Expenses"],["projects","Projects & Payments"]] as const;
@@ -753,8 +762,7 @@ function ReportsSection({userId,docs,onCost}:{userId:string;docs:DocumentRecord[
   const expenseCategories=Array.from(periodExpenses.reduce((m,e)=>m.set(e.category,(m.get(e.category)||0)+e.amount),new Map<string,number>()).entries()).sort((a,b)=>b[1]-a[1]);
   const fmt=(n:number)=>"LKR "+new Intl.NumberFormat("en-LK",{maximumFractionDigits:2}).format(n);
   const cohort=docs.filter(d=>!d.deletedAt&&inPeriod(d.date||""));
-  const bills=cohort.filter(d=>d.type==="Advance Payment Invoice"||d.type==="Full Payment Invoice"||(d.type==="Quotation"&&d.snapshot?.quotationStage!=="Declined"&&(d.snapshot?.quotationStage==="Accepted"||d.paid>0)));
-  const total=bills.reduce((a,d)=>a+d.total,0), received=bills.reduce((a,d)=>a+d.paid,0), due=bills.reduce((a,d)=>a+Math.max(0,d.total-d.paid),0);
+  const {bills,total,received,due}=financialTotals(cohort);
   const hasCost=(d:DocumentRecord)=>typeof d.snapshot?.reportCost==="number"&&Number.isFinite(d.snapshot.reportCost)&&d.snapshot.reportCost>=0;
   const recordedCosts=bills.reduce((a,d)=>a+(hasCost(d)?d.snapshot.reportCost:0),0);
   const complete=bills.every(hasCost);
@@ -840,9 +848,9 @@ function ReportsSection({userId,docs,onCost}:{userId:string;docs:DocumentRecord[
     {preview&&<div style={{marginTop:18,border:"1px solid #d5dee7",borderRadius:12,padding:12}}><div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",justifyContent:"space-between"}}><div><h3>Report preview</h3><small>{preview.label} · {preview.pages.length} A4 pages · Generated snapshot</small></div><button className="secondary" onClick={()=>setPreview(null)}><X size={16}/>Close</button></div><p style={{fontSize:12}}>Preview is a snapshot. Generate again after changing dates, sections or records.</p><div style={{display:"flex",gap:8,flexWrap:"wrap",margin:"12px 0"}}><button className={previewMode==="pdf"?"primary":"secondary"} onClick={()=>setPreviewMode("pdf")}>PDF pages</button><button className={previewMode==="png"?"primary":"secondary"} onClick={()=>setPreviewMode("png")}>Combined PNG</button></div><div style={{background:"#e9eef3",padding:12,borderRadius:8,maxHeight:"65vh",overflow:"auto"}}>{previewMode==="pdf"?<><img src={preview.pages[previewPage]} alt={"Report page "+(previewPage+1)} style={{width:"100%",maxWidth:794,display:"block",margin:"auto",height:"auto",background:"#fff"}}/></>:<div style={{maxWidth:794,margin:"auto"}}>{preview.pages.map((src,i)=><img key={i} src={src} alt={"Combined report section page "+(i+1)} style={{width:"100%",display:"block",height:"auto"}}/>)}</div>}</div>{previewMode==="pdf"&&<div style={{display:"flex",justifyContent:"center",alignItems:"center",gap:12,marginTop:10}}><button className="secondary" disabled={previewPage===0} onClick={()=>setPreviewPage(p=>p-1)}>Previous</button><span>Page {previewPage+1} / {preview.pages.length}</span><button className="secondary" disabled={previewPage>=preview.pages.length-1} onClick={()=>setPreviewPage(p=>p+1)}>Next</button></div>}<div style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:14}}><button className="primary" disabled={downloadBusy} onClick={()=>void downloadPreview("pdf")}><Download size={16}/>Download PDF (all selected)</button><button className="secondary" disabled={downloadBusy} onClick={()=>void downloadPreview("png")}><Download size={16}/>Download one PNG</button><button className="secondary" disabled={downloadBusy} onClick={()=>void downloadPreview("print")}><Printer size={16}/>Print PDF</button></div><small>PDF contains all selected A4 pages. PNG combines the same pages into one image; very long reports require a shorter range for readable output.</small></div>}</div>
     {show("expenses")&&<div className="panel"><PanelTitle title="Monthly expense history" sub="Select any month to view its full expense and financial records"/><div style={{overflowX:"auto"}}><table style={{width:"100%",minWidth:400,textAlign:"left"}}><thead><tr><th>Month</th><th>Entries</th><th>Total expenses</th><th>View</th></tr></thead><tbody>{history.map(([m,v])=><tr key={m}><td>{m}</td><td>{v.count}</td><td>{fmt(v.amount)}</td><td><button className="secondary" onClick={()=>{setMonth(m);setRangeMode(false);setExpenseDayOnly(false);}}>View month</button></td></tr>)}{!history.length&&<tr><td colSpan={4}>{expenseReady?"No expense history":"Loading expenses"}</td></tr>}</tbody></table></div></div>}
     <div className="stats">
-      {show("projects")&&<button type="button" aria-label="View Project value report" onClick={()=>openTab("projects")} style={{background:"none",border:0,padding:0,textAlign:"left",cursor:"pointer",width:"100%"}}><Stat icon={CircleDollarSign} label="Project value" value={fmt(total)} hint="Invoices + accepted / paid quotes" tone="blue"/></button>}
-      {show("projects")&&<button type="button" aria-label="View Recorded payments report" onClick={()=>openTab("projects")} style={{background:"none",border:0,padding:0,textAlign:"left",cursor:"pointer",width:"100%"}}><Stat icon={WalletCards} label="Recorded payments" value={fmt(received)} hint="Against documents in period" tone="green"/></button>}
-      {show("projects")&&<button type="button" aria-label="View Outstanding report" onClick={()=>openTab("projects")} style={{background:"none",border:0,padding:0,textAlign:"left",cursor:"pointer",width:"100%"}}><Stat icon={Clock3} label="Outstanding" value={fmt(due)} hint="Still to collect" tone="amber"/></button>}
+      {show("projects")&&<button type="button" aria-label="View Project value report" onClick={()=>openTab("projects")} style={{background:"none",border:0,padding:0,textAlign:"left",cursor:"pointer",width:"100%"}}><Stat icon={CircleDollarSign} label="Project value" value={fmt(total)} hint={periodLabel+" · confirmed documents"} tone="blue"/></button>}
+      {show("projects")&&<button type="button" aria-label="View Recorded payments report" onClick={()=>openTab("projects")} style={{background:"none",border:0,padding:0,textAlign:"left",cursor:"pointer",width:"100%"}}><Stat icon={WalletCards} label="Recorded payments" value={fmt(received)} hint={periodLabel+" · confirmed documents"} tone="green"/></button>}
+      {show("projects")&&<button type="button" aria-label="View Outstanding report" onClick={()=>openTab("projects")} style={{background:"none",border:0,padding:0,textAlign:"left",cursor:"pointer",width:"100%"}}><Stat icon={Clock3} label="Outstanding" value={fmt(due)} hint={periodLabel+" · pending collection"} tone="amber"/></button>}
       {show("profit")&&<button type="button" aria-label="View Recorded direct costs report" onClick={()=>openTab("profit")} style={{background:"none",border:0,padding:0,textAlign:"left",cursor:"pointer",width:"100%"}}><Stat icon={ReceiptText} label="Recorded direct costs" value={fmt(recordedCosts)} hint={bills.filter(hasCost).length+" / "+bills.length+" costs entered"} tone="purple"/></button>}
       {show("profit")&&<button type="button" aria-label="View Estimated project profit report" onClick={()=>openTab("profit")} style={{background:"none",border:0,padding:0,textAlign:"left",cursor:"pointer",width:"100%"}}><Stat icon={BarChart3} label="Estimated project profit" value={complete?fmt(total-recordedCosts):"Not available"} hint={complete?"Project value − direct costs":"Enter all project costs first"} tone="cyan"/></button>}
       {show("expenses")&&<button type="button" aria-label="View Today’s expenses report" onClick={()=>openTab("expenses")} style={{background:"none",border:0,padding:0,textAlign:"left",cursor:"pointer",width:"100%"}}><Stat icon={ReceiptText} label="Today’s expenses" value={expenseReady?fmt(todayExpenseTotal):"Unavailable"} hint={expenseToday+" · Sri Lanka time"} tone="amber"/></button>}
