@@ -77,25 +77,17 @@ export default function ConversationAnalysis({ onOpenDocument }: { onOpenDocumen
   const verifyPayment = (i: number, ok: boolean) => { const payments = [...(cur!.payments || [])]; payments[i] = { ...payments[i], verified: ok, verified_at: ok ? new Date().toISOString() : undefined, note: ok ? "Verified by admin" : payments[i].note }; patchProfile({ payments } as any); };
   const addPayment = () => { const v = prompt("Verified payment amount (LKR)"); const n = Number(String(v || "").replace(/[^0-9.]/g, "")); if (n > 0) patchProfile({ payments: [...(cur!.payments || []), { amount: n, source: null, verified: true, verified_at: new Date().toISOString(), note: "Recorded by admin" }] } as any); };
   const waShare = (d: Draft) => `https://wa.me/${cur!.phone}?text=${encodeURIComponent(`Hello ${nameOf(cur!)}, here is your quotation for ${d.project_title}: ${lkr(d.data.total)}${d.data.advance != null ? ` (advance ${lkr(d.data.advance)})` : ""}. The PDF is attached. – Harsh Apex Digital Solutions`)}`;
-  const selectAndAnalyse = async (p: Profile) => {
-    setSel(p.id); setHl([]); setEditing(null);
-    if (!p.conversation_id || busy) return;
-    setBusy(`select-${p.id}`); setNote("Checking this chat for new or newly imported messages…");
-    try {
-      const result = await authPost("/api/crm/reanalyze", { conversationId: p.conversation_id });
-      setNote(result?.reason || result?.skipped || "Conversation analysis updated");
-      await load();
-    } catch (error: any) { setNote(error.message); }
-    setBusy("");
+  const selectProfile = (p: Profile) => {
+    setSel(p.id); setHl([]); setEditing(null); setNote("");
   };
 
   return <section className="page ai-page">
-    <div className="ai-hero"><div className="ai-orb"><Target/></div><div><span className="eyebrow">CONVERSATION INTELLIGENCE</span><h2>Conversation Analysis</h2><p>AI-extracted requirements, pricing discussion and quotation drafts for every business chat. AI suggestions are never treated as commitments.</p></div></div>
+    <div className="ai-hero"><div className="ai-orb"><Target/></div><div><span className="eyebrow">CONVERSATION INTELLIGENCE</span><h2>Conversation Analysis</h2><p>Select a customer and click Analyze to extract requirements, pricing and quotation drafts. No background analysis. AI suggestions are never treated as commitments.</p></div></div>
     <div className="ca-shell">
       <aside className="panel ca-list">
         <div className="ca-search"><Search size={15}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search customers"/></div>
         <select value={cat} onChange={e => setCat(e.target.value)}><option value="">All services</option>{CATEGORIES.map(c => <option key={c}>{c}</option>)}</select>
-        {list.map(p => <button key={p.id} className={sel === p.id ? "active" : ""} onClick={() => void selectAndAnalyse(p)}><span className={`score s${Math.floor(p.lead_score / 34)}`}>{p.lead_score}</span><span><strong>{nameOf(p)}</strong><small>{p.stage} · {p.category}</small><small>{busy === `select-${p.id}` ? "Analysing available chat…" : ago(p.last_message_at)}</small></span></button>)}
+        {list.map(p => <button key={p.id} className={sel === p.id ? "active" : ""} onClick={() => selectProfile(p)}><span className={`score s${Math.floor(p.lead_score / 34)}`}>{p.lead_score}</span><span><strong>{nameOf(p)}</strong><small>{p.stage} · {p.category}</small><small>{ago(p.last_message_at)}</small></span></button>)}
         {!list.length && <p className="muted">No analysed customers yet.</p>}
         {unprofiled.length > 0 && <><div className="ca-sub">Not analysed yet</div>{unprofiled.map(c => <div key={c.id} className="ca-raw"><span>{c.customer_name || "+" + c.wa_id}<small>{ago(c.last_message_at)}</small></span><button className="link-btn" disabled={!!busy} onClick={() => run("an", () => authPost("/api/crm/reanalyze", { conversationId: c.id, full: true }))}>Analyse</button></div>)}</>}
       </aside>
@@ -108,7 +100,7 @@ export default function ConversationAnalysis({ onOpenDocument }: { onOpenDocumen
             <button className={cur.is_won ? "primary" : "secondary"} onClick={() => { if (cur.is_won || confirm("Mark this customer as Won / Converted? Contact details and quotations are kept permanently; chat history is still cleaned after inactivity.")) patchProfile({ is_won: !cur.is_won, won_at: cur.is_won ? null : new Date().toISOString() } as any); }}>{cur.is_won ? "★ Won" : "Mark as Won"}</button>
             <button className="secondary" onClick={() => patchProfile({ retention_protected: !cur.retention_protected } as any)}>{cur.retention_protected ? "🛡 Protected" : "Protect from cleanup"}</button>
             <button className="primary" disabled={!!busy || !cur.conversation_id} onClick={() => run("re", () => authPost("/api/crm/reanalyze", { conversationId: cur.conversation_id, full: true }))}><RefreshCw size={15} className={busy === "re" ? "spin" : ""}/>Analyze full conversation</button>
-            <button className="secondary" disabled={!!busy || !cur.conversation_id} onClick={() => run("re", () => authPost("/api/crm/reanalyze", { conversationId: cur.conversation_id }))}>New messages only</button>
+            <button className="secondary" disabled={!!busy || !cur.conversation_id} onClick={() => run("re", () => authPost("/api/crm/reanalyze", { conversationId: cur.conversation_id }))}>Analyze new messages</button>
           </div>
           {note && <small className="muted">{busy ? "Working…" : note}</small>}
         </div>
