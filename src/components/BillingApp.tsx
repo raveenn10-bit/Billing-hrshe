@@ -893,7 +893,7 @@ function CashSavingsPanel({userId,received,costs,expenses,expenseReady,complete}
   const selected=entries.filter(e=>e.transaction_date.startsWith(month));
   const deposits=round(selected.filter(e=>e.kind==="deposit").reduce((sum,e)=>sum+e.amount,0));
   const withdrawals=round(selected.filter(e=>e.kind==="withdrawal").reduce((sum,e)=>sum+e.amount,0));
-  const net=round(selected.filter(e=>e.source==="business").reduce((sum,e)=>sum+signed(e),0));
+  const net=round(deposits-withdrawals);
   const estimated=round(received-costs-expenses);
   const available=round(estimated-businessBalance);
   const canCalculate=ready&&expenseReady;
@@ -925,7 +925,7 @@ function CashSavingsPanel({userId,received,costs,expenses,expenseReady,complete}
   };
   const exportSavings=()=>{
     const cell=(v:unknown)=>{let t=String(v??"");if(/^[=+@\-\t\r\n]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"';};
-    const csv=[["Date","Type","Source","Amount LKR","Account","Notes"],...selected.map(e=>[e.transaction_date,e.kind,e.source,e.amount,e.account,e.notes]),[],["Monthly target",target],["Net new business savings",net]].map(row=>row.map(cell).join(",")).join("\r\n");
+    const csv=[["Date","Type","Source","Amount LKR","Account","Notes"],...selected.map(e=>[e.transaction_date,e.kind,e.source,e.amount,e.account,e.notes]),[],["Monthly target",target],["Net savings this month (all sources)",net]].map(row=>row.map(cell).join(",")).join("\r\n");
     const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));const a=document.createElement("a");a.href=url;a.download="Harsh-Apex-Savings-"+month+".csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   };
 
@@ -961,7 +961,7 @@ function CashSavingsPanel({userId,received,costs,expenses,expenseReady,complete}
       .cash-savings-panel .cs-fields .field{min-width:0;margin:0;grid-template-columns:minmax(0,1fr)}
       .cash-savings-panel .cs-fields .field>span{font-size:11px;letter-spacing:0;text-transform:none;line-height:1.4}
       .cash-savings-panel .cs-fields input,.cash-savings-panel .cs-fields select,.cash-savings-panel .cs-fields textarea{display:block;width:100%;max-width:100%;min-width:0;min-height:44px;font-size:16px;padding:10px}
-      .cash-savings-panel .cs-fields input::-webkit-date-and-time-value{text-align:left}
+      .cash-savings-panel .cs-fields input[type="month"],.cash-savings-panel .cs-fields input[type="date"]{width:100%;max-width:100%;min-width:0;appearance:none;-webkit-appearance:none}.cash-savings-panel .cs-fields input::-webkit-date-and-time-value{text-align:left;min-width:0}
       .cash-savings-panel .cs-wide{grid-column:1/-1}
       .cash-savings-panel .cs-action{width:100%;min-height:44px;white-space:normal;font-size:13px;line-height:1.4}
       .cash-savings-panel .cs-action:disabled{opacity:.55;cursor:not-allowed}
@@ -997,10 +997,10 @@ function CashSavingsPanel({userId,received,costs,expenses,expenseReady,complete}
     </section>
     <section className="cs-section">
       <h3>Monthly savings goal</h3>
-      <p className="cs-muted">Choose a month and set the amount you want to save.</p>
+      <p className="cs-muted">Choose a month and set your savings goal. Deposits from both sources count toward this goal, minus withdrawals in the selected month.</p>
       <div className="cs-fields"><Field label="Month"><input type="month" required value={month} onChange={e=>{if(e.target.value)setMonth(e.target.value);}}/></Field><Field label="Savings goal (LKR)"><input type="number" min="0" max="999999999999.99" step="0.01" value={targetDraft} onChange={e=>setTargetDraft(e.target.value)}/></Field></div>
       <button type="button" className="secondary cs-action" disabled={!ready||busy} onClick={()=>void saveTarget()}><Save size={16}/>Save goal</button>
-      <div className="cs-progress-label"><strong>{ready?fmt(net):"Unavailable"} new business savings this month</strong><span>{target>0?Math.round(pct)+"%":"No goal set"}</span></div>
+      <div className="cs-progress-label"><strong>{ready?fmt(net):"Unavailable"} net savings this month</strong><span>{target>0?Math.round(pct)+"%":"No goal set"}</span></div>
       <div role="progressbar" aria-label="Monthly savings progress" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} className="cs-bar"><div style={{width:pct+"%",background:"#7c3aed"}}/></div>
       <div className="cs-row"><span>All deposits this month</span><strong>{ready?fmt(deposits):"Unavailable"}</strong></div>
       <div className="cs-row"><span>All withdrawals this month</span><strong>{ready?fmt(withdrawals):"Unavailable"}</strong></div>
@@ -1029,7 +1029,7 @@ function CashSavingsPanel({userId,received,costs,expenses,expenseReady,complete}
       <div className="cs-history-head"><h3>History · {month}</h3><button className="secondary" type="button" disabled={!ready||!month} onClick={exportSavings}><Download size={16}/>CSV</button></div>
       {selected.map(e=><div key={e.id} className="cs-entry"><div><strong style={{display:"block",fontSize:13}}>{e.kind==="deposit"?"Added savings":"Withdrew savings"}</strong><span className="cs-muted">{e.account} · {e.transaction_date} · {e.source==="existing"?"Existing savings":"Business income"}</span></div><strong style={{color:e.kind==="deposit"?"#16804b":"#b45309"}}>{e.kind==="deposit"?"+ ":"− "}{fmt(e.amount)}</strong>{e.notes&&<small>{e.notes}</small>}</div>)}
       {!selected.length&&<p className="cs-muted">{ready?"No transfers in this month.":"Loading savings…"}</p>}
-      <p className="cs-muted">History is permanent. Correct a mistake by recording the opposite transfer with the same source and account. Existing balances are not counted toward new business savings goals.</p>
+      <p className="cs-muted">History is permanent. Correct a mistake by recording the opposite transfer with the same source and account. Both savings sources count toward the goal in the month recorded; business cash calculations remain separate.</p>
     </section>
   </section>;
 }
