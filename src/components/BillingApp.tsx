@@ -825,6 +825,7 @@ function ReportsSection({userId,docs,onCost}:{userId:string;docs:DocumentRecord[
       {show("net")&&<button type="button" aria-label="View Estimated net profit report" onClick={()=>openTab("net")} style={{background:"none",border:0,padding:0,textAlign:"left",cursor:"pointer",width:"100%"}}><Stat icon={BarChart3} label="Estimated net profit" value={expenseReady&&complete?fmt(total-recordedCosts-operatingExpenses):"Unavailable"} hint="Project value − direct costs − expenses" tone="green"/></button>}
       {show("net")&&<button type="button" aria-label="View Estimated cash remaining report" onClick={()=>openTab("net")} style={{background:"none",border:0,padding:0,textAlign:"left",cursor:"pointer",width:"100%"}}><Stat icon={WalletCards} label="Estimated cash remaining" value={expenseReady&&complete?fmt(received-recordedCosts-operatingExpenses):"Unavailable"} hint="Recorded collections − all recorded costs" tone="cyan"/></button>}
     </div>
+    {(show("net")||show("projects"))&&<CashSavingsPanel key={userId} userId={userId} received={financialTotals(docs).received} costs={financialTotals(docs).bills.reduce((sum,d)=>sum+(hasCost(d)?d.snapshot.reportCost:0),0)} expenses={expenses.reduce((sum,e)=>sum+e.amount,0)} expenseReady={expenseReady} complete={financialTotals(docs).bills.every(hasCost)}/>}
     {(show("projects")||show("net"))&&<div className="panel"><h3>Collection progress</h3><p style={{margin:"8px 0"}}>{total>0?Math.round(received/total*100):0}% collected · {fmt(due)} outstanding</p><div role="progressbar" aria-label="Collection progress" aria-valuenow={total>0?Math.min(100,Math.round(received/total*100)):0} aria-valuemin={0} aria-valuemax={100} style={{height:12,background:"#e5eaf0",borderRadius:12,overflow:"hidden"}}><div style={{height:"100%",width:(total>0?Math.min(100,received/total*100):0)+"%",background:"#14945b",borderRadius:12}}/></div><p style={{marginTop:12,fontSize:12,color:"var(--muted)"}}>Month filters document issue dates, not individual payment dates. Standalone receipts and open quotes are shown separately to reduce double counting. Separate invoice numbers for the same project may still overlap. Net profit subtracts recorded operating expenses and direct costs. Cash remaining is an estimate, not a bank balance. Record each cost only once; tax and unrecorded costs are not included.</p></div>}
     {show("expenses")&&<div className="panel"><PanelTitle title="Business expenses" sub="Record overheads, subscriptions, travel and other business spending. Do not repeat direct project costs here."/>
       {expenseError&&<p role="alert" style={{color:"#b91c1c"}}>{expenseError} <button className="secondary" onClick={()=>void loadExpenses()}>Reload</button></p>}
@@ -842,4 +843,126 @@ function ReportsSection({userId,docs,onCost}:{userId:string;docs:DocumentRecord[
     {(show("projects")||show("profit"))&&<div className="panel"><PanelTitle title="Document breakdown" sub="Search, filter and record direct project costs"/><div style={{display:"flex",flexWrap:"wrap",gap:10,marginBottom:14}}><div className="search"><Search size={17}/><input aria-label="Search reports" placeholder="Customer or invoice" value={query} onChange={e=>setQuery(e.target.value)}/></div><select aria-label="Payment filter" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All payments</option><option value="paid">Fully paid</option><option value="partial">Partially paid</option><option value="unpaid">Unpaid</option></select></div><div style={{overflowX:"auto"}}><table style={{width:"100%",minWidth:850,textAlign:"left"}}><thead><tr><th>Document / customer</th><th>Total</th><th>Paid</th><th>Due</th><th>Direct cost (LKR)</th><th>Est. profit</th></tr></thead><tbody>{rows.map(d=><tr key={d.id}><td><strong>{d.customer}</strong><br/><small>{d.id} · {d.date}</small></td><td>{fmt(d.total)}</td><td>{fmt(d.paid)}</td><td>{fmt(Math.max(0,d.total-d.paid))}</td><td><div style={{display:"flex",gap:6}}><input aria-label={"Direct cost for "+d.id} type="number" min="0" step="0.01" style={{width:110}} placeholder="Not entered" value={costs[d.id]??(hasCost(d)?String(d.snapshot.reportCost):"")} onChange={e=>setCosts(c=>({...c,[d.id]:e.target.value}))}/><button className="secondary" disabled={!!savingCost||costs[d.id]===undefined||costs[d.id].trim()===""||!Number.isFinite(Number(costs[d.id]))||Number(costs[d.id])<0} onClick={async()=>{setSavingCost(d.id);try{if(await onCost(d,Number(costs[d.id])))setCosts(c=>{const next={...c};delete next[d.id];return next;});}finally{setSavingCost("");}}}>{savingCost===d.id?"Saving…":"Save"}</button></div></td><td>{hasCost(d)?fmt(d.total-d.snapshot.reportCost):"—"}</td></tr>)}{!rows.length&&<tr><td colSpan={6}>No matching documents.</td></tr>}</tbody></table></div></div>}
     {show("projects")&&<div className="grid-two"><div className="panel"><PanelTitle title="Open quotations" sub="Not counted as confirmed revenue"/><h2>{fmt(pipeline.reduce((a,d)=>a+d.total,0))}</h2><p>{pipeline.length} quotations</p></div><div className="panel"><PanelTitle title="Standalone payment receipts" sub="Excluded from invoice totals to avoid possible duplication"/><h2>{fmt(receipts.reduce((a,d)=>a+d.paid,0))}</h2><p>{receipts.length} receipts</p></div></div>}
   </section>;
+}
+
+
+type SavingsEntry={id:string;transaction_date:string;kind:"deposit"|"withdrawal";amount:number;account:string;notes:string};
+type SavingsTarget={month:string;amount:number};
+function CashSavingsPanel({userId,received,costs,expenses,expenseReady,complete}:{userId:string;received:number;costs:number;expenses:number;expenseReady:boolean;complete:boolean}){
+  const day=new Date(Date.now()+5.5*3600000).toISOString().slice(0,10);
+  const [entries,setEntries]=useState<SavingsEntry[]>([]);
+  const [targets,setTargets]=useState<SavingsTarget[]>([]);
+  const [month,setMonth]=useState(day.slice(0,7));
+  const [targetDraft,setTargetDraft]=useState("");
+  const [kind,setKind]=useState<"deposit"|"withdrawal">("deposit");
+  const [amount,setAmount]=useState("");
+  const [date,setDate]=useState(day);
+  const [account,setAccount]=useState("Savings");
+  const [notes,setNotes]=useState("");
+  const [ready,setReady]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const [message,setMessage]=useState("");
+  const lock=useRef(false);
+  const fmt=(n:number)=>"LKR "+new Intl.NumberFormat("en-LK",{maximumFractionDigits:2}).format(n);
+  const signed=(e:SavingsEntry)=>e.kind==="deposit"?e.amount:-e.amount;
+  const round=(n:number)=>Math.round(n*100)/100;
+  const load=async()=>{
+    setReady(false);setError("");
+    try{
+      const all:SavingsEntry[]=[];
+      for(let offset=0;;offset+=500){
+        const {data,error}=await supabase.from("savings_transactions").select("id,transaction_date,kind,amount,account,notes").eq("user_id",userId).order("transaction_date",{ascending:false}).order("id").range(offset,offset+499);
+        if(error)throw error;
+        all.push(...(data||[]).map(e=>({...e,amount:Number(e.amount)})));
+        if(!data||data.length<500)break;
+      }
+      const {data,error}=await supabase.from("savings_targets").select("month,amount").eq("user_id",userId);
+      if(error)throw error;
+      setEntries(all);setTargets((data||[]).map(e=>({...e,amount:Number(e.amount)})));setReady(true);
+    }catch{setError("Savings could not load. Retry before recording a transfer.");}
+  };
+  useEffect(()=>{void load();},[userId]);
+  const target=targets.find(t=>t.month===month+"-01")?.amount??0;
+  useEffect(()=>{setTargetDraft(String(target));},[month,target]);
+  const balance=round(entries.reduce((sum,e)=>sum+signed(e),0));
+  const accountBalances=Array.from(entries.reduce((m,e)=>m.set(e.account,round((m.get(e.account)||0)+signed(e))),new Map<string,number>()).entries()).sort((a,b)=>a[0].localeCompare(b[0]));
+  const selected=entries.filter(e=>e.transaction_date.startsWith(month));
+  const deposits=round(selected.filter(e=>e.kind==="deposit").reduce((sum,e)=>sum+e.amount,0));
+  const withdrawals=round(selected.filter(e=>e.kind==="withdrawal").reduce((sum,e)=>sum+e.amount,0));
+  const net=round(deposits-withdrawals);
+  const estimated=round(received-costs-expenses);
+  const available=round(estimated-balance);
+  const canCalculate=ready&&expenseReady;
+  const pct=target>0?Math.max(0,Math.min(100,net/target*100)):0;
+  const submit=async()=>{
+    if(lock.current||!ready||!expenseReady)return;
+    const n=round(Number(amount)),name=account.trim();
+    setError("");setMessage("");
+    if(!Number.isFinite(n)||n<=0||n>999999999999.99||!name||!date||date>day){setError("Enter a valid amount, account and date (not in the future).");return;}
+    if(kind==="deposit"&&n>available){setError("Deposit exceeds estimated unallocated cash. Check your recorded payments and costs.");return;}
+    if(kind==="withdrawal"&&n>(accountBalances.find(a=>a[0]===name)?.[1]||0)){setError("Withdrawal exceeds the recorded savings in this account.");return;}
+    lock.current=true;setBusy(true);
+    try{
+      const {error}=await supabase.from("savings_transactions").insert({user_id:userId,transaction_date:date,kind,amount:n,account:name,notes:notes.trim()});
+      if(error)throw error;
+      setAmount("");setNotes("");setMessage("Savings transfer recorded. No money was moved by the app.");await load();
+    }catch{setError("Transfer could not be saved. Refresh and check your history before retrying.");}finally{lock.current=false;setBusy(false);}
+  };
+  const saveTarget=async()=>{
+    if(lock.current||!ready)return;
+    const n=round(Number(targetDraft));setError("");setMessage("");
+    if(!month||targetDraft.trim()===""||!Number.isFinite(n)||n<0||n>999999999999.99){setError("Enter a valid monthly target.");return;}
+    lock.current=true;setBusy(true);
+    try{
+      const {error}=await supabase.from("savings_targets").upsert({user_id:userId,month:month+"-01",amount:n},{onConflict:"user_id,month"});
+      if(error)throw error;
+      setMessage("Monthly target saved.");await load();
+    }catch{setError("Could not save monthly target.");}finally{lock.current=false;setBusy(false);}
+  };
+  const exportSavings=()=>{
+    const cell=(v:unknown)=>{let t=String(v??"");if(/^[=+@\-\t\r\n]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"';};
+    const csv=[["Date","Type","Amount LKR","Account","Notes"],...selected.map(e=>[e.transaction_date,e.kind,e.amount,e.account,e.notes]),[],["Monthly target",target],["Net savings",net]].map(row=>row.map(cell).join(",")).join("\r\n");
+    const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));const a=document.createElement("a");a.href=url;a.download="Harsh-Apex-Savings-"+month+".csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  };
+  const breakdown=[{label:"Direct project costs",value:costs,color:"#d97706"},{label:"Operating expenses",value:expenses,color:"#dc2626"},{label:"Reserved savings",value:balance,color:"#7c3aed"},{label:"Unallocated cash",value:available,color:"#16945b"}];
+  return <div className="panel" style={{display:"grid",gap:18}}>
+    <div><span className="eyebrow">CASH ALLOCATION</span><h3 style={{margin:"5px 0"}}>Cash Management &amp; Savings</h3><p>All-time recorded amounts · independent of the document report date filter.</p></div>
+    <div className="stats">
+      <Stat icon={WalletCards} label="Recorded collections" value={fmt(received)} hint="All-time confirmed documents" tone="blue"/>
+      <Stat icon={CircleDollarSign} label="Reserved savings" value={ready?fmt(balance):"Unavailable"} hint="Deposits minus withdrawals" tone="purple"/>
+      <Stat icon={WalletCards} label="Estimated available cash" value={canCalculate?fmt(available):"Unavailable"} hint="After recorded costs, expenses and savings" tone="green"/>
+    </div>
+    <div style={{display:"grid",gap:10}}>
+      {breakdown.map(x=><div key={x.label} style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10}}><span><span aria-hidden="true" style={{display:"inline-block",width:10,height:10,borderRadius:10,background:x.color,marginRight:8}}/>{x.label}</span><strong>{canCalculate?fmt(x.value):"Unavailable"}</strong></div>)}
+      {canCalculate&&received>0&&available>=0&&<div aria-label="Recorded cash allocation" style={{display:"flex",height:12,borderRadius:8,overflow:"hidden",background:"#e5eaf0"}}>{breakdown.map(x=><div key={x.label} style={{width:Math.max(0,x.value)/received*100+"%",background:x.color}}/>)}</div>}
+      <small>{!complete?"Some project costs are missing. ":""}This is an estimate from recorded collections, not a bank balance. Savings are internal allocations, not business expenses. Separate documents may overlap; taxes and unrecorded costs are excluded.</small>
+      {canCalculate&&available<0&&<p role="alert">Recorded cash shortfall: {fmt(-available)}. Review costs, payments and savings.</p>}
+    </div>
+    <div style={{borderTop:"1px solid #d5dee7",paddingTop:16,display:"grid",gap:12}}>
+      <h3>Monthly savings target</h3>
+      <div className="field-grid"><Field label="Savings month"><input type="month" value={month} onChange={e=>setMonth(e.target.value)}/></Field><Field label="Target (LKR)"><input type="number" min="0" max="999999999999.99" step="0.01" value={targetDraft} onChange={e=>setTargetDraft(e.target.value)}/></Field></div>
+      <button type="button" className="secondary" disabled={!ready||busy} onClick={()=>void saveTarget()}><Save size={16}/>Save monthly target</button>
+      <div style={{display:"flex",flexWrap:"wrap",justifyContent:"space-between",gap:8}}><strong>{ready?fmt(net):"Unavailable"} net saved</strong><span>{target>0?Math.round(pct)+"% of "+fmt(target):"No target set"}</span></div>
+      <div role="progressbar" aria-label="Monthly savings progress" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} style={{height:10,borderRadius:8,background:"#e5eaf0",overflow:"hidden"}}><div style={{height:"100%",width:pct+"%",background:"#7c3aed"}}/></div>
+      <small>Deposits: {fmt(deposits)} · Withdrawals: {fmt(withdrawals)} · Remaining target: {fmt(Math.max(0,target-net))}</small>
+    </div>
+    <form style={{display:"grid",gap:12}} onSubmit={e=>{e.preventDefault();void submit();}}>
+      <h3>Record savings transfer</h3>
+      <div className="field-grid">
+        <Field label="Transfer type"><select value={kind} onChange={e=>setKind(e.target.value as "deposit"|"withdrawal")}><option value="deposit">Add savings</option><option value="withdrawal">Withdraw savings</option></select></Field>
+        <Field label="Amount (LKR)"><input type="number" min="0.01" max="999999999999.99" step="0.01" required value={amount} onChange={e=>setAmount(e.target.value)}/></Field>
+        <Field label="Date"><input type="date" required max={day} value={date} onChange={e=>setDate(e.target.value)}/></Field>
+        <Field label="Savings account / envelope"><input list="savings-accounts" required maxLength={100} value={account} onChange={e=>setAccount(e.target.value)}/><datalist id="savings-accounts">{Array.from(new Set(["Savings","Cash savings",...accountBalances.map(a=>a[0])])).map(name=><option key={name} value={name}/>)}</datalist></Field>
+        <Field label="Notes (optional)"><textarea maxLength={500} value={notes} onChange={e=>setNotes(e.target.value)}/></Field>
+      </div>
+      <button type="submit" className="primary" disabled={busy||!ready||!expenseReady}><Save size={16}/>{busy?"Saving…":kind==="deposit"?"Add savings":"Withdraw savings"}</button>
+      {error&&<p role="alert" style={{color:"#b91c1c"}}>{error} <button type="button" className="secondary" disabled={busy} onClick={()=>void load()}>Reload</button></p>}
+      {message&&<p role="status">{message}</p>}
+    </form>
+    <div><h3>Recorded savings by account</h3>{accountBalances.map(([name,value])=><div key={name} style={{display:"flex",justifyContent:"space-between",gap:8,padding:"8px 0"}}><span>{name}</span><strong>{fmt(value)}</strong></div>)}{!accountBalances.length&&<p>{ready?"No savings yet.":"Loading savings…"}</p>}</div>
+    <div><div style={{display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:8}}><h3>Savings history · {month}</h3><button className="secondary" type="button" disabled={!ready||!month} onClick={exportSavings}><Download size={16}/>CSV</button></div>
+      <div style={{overflowX:"auto"}}><table style={{width:"100%",minWidth:440,textAlign:"left"}}><thead><tr><th>Date</th><th>Account</th><th>Transfer</th><th>Amount</th><th>Notes</th></tr></thead><tbody>{selected.map(e=><tr key={e.id}><td>{e.transaction_date}</td><td>{e.account}</td><td>{e.kind}</td><td>{fmt(signed(e))}</td><td style={{overflowWrap:"anywhere"}}>{e.notes}</td></tr>)}{!selected.length&&<tr><td colSpan={5}>{ready?"No transfers this month.":"Loading savings…"}</td></tr>}</tbody></table></div><small>History is append-only. Correct a mistake with an opposite transfer and a note.</small>
+    </div>
+  </div>;
 }
