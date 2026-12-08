@@ -846,7 +846,7 @@ function ReportsSection({userId,docs,onCost}:{userId:string;docs:DocumentRecord[
 }
 
 
-type SavingsEntry={id:string;transaction_date:string;kind:"deposit"|"withdrawal";amount:number;account:string;notes:string};
+type SavingsEntry={id:string;transaction_date:string;kind:"deposit"|"withdrawal";source:"business"|"existing";amount:number;account:string;notes:string};
 type SavingsTarget={month:string;amount:number};
 function CashSavingsPanel({userId,received,costs,expenses,expenseReady,complete}:{userId:string;received:number;costs:number;expenses:number;expenseReady:boolean;complete:boolean}){
   const day=new Date(Date.now()+5.5*3600000).toISOString().slice(0,10);
@@ -855,6 +855,7 @@ function CashSavingsPanel({userId,received,costs,expenses,expenseReady,complete}
   const [month,setMonth]=useState(day.slice(0,7));
   const [targetDraft,setTargetDraft]=useState("");
   const [kind,setKind]=useState<"deposit"|"withdrawal">("deposit");
+  const [source,setSource]=useState<"business"|"existing">("existing");
   const [amount,setAmount]=useState("");
   const [date,setDate]=useState(day);
   const [account,setAccount]=useState("Savings");
@@ -872,7 +873,7 @@ function CashSavingsPanel({userId,received,costs,expenses,expenseReady,complete}
     try{
       const all:SavingsEntry[]=[];
       for(let offset=0;;offset+=500){
-        const {data,error}=await supabase.from("savings_transactions").select("id,transaction_date,kind,amount,account,notes").eq("user_id",userId).order("transaction_date",{ascending:false}).order("id").range(offset,offset+499);
+        const {data,error}=await supabase.from("savings_transactions").select("id,transaction_date,kind,source,amount,account,notes").eq("user_id",userId).order("transaction_date",{ascending:false}).order("id").range(offset,offset+499);
         if(error)throw error;
         all.push(...(data||[]).map(e=>({...e,amount:Number(e.amount)})));
         if(!data||data.length<500)break;
@@ -887,24 +888,26 @@ function CashSavingsPanel({userId,received,costs,expenses,expenseReady,complete}
   useEffect(()=>{setTargetDraft(String(target));},[month,target]);
   const balance=round(entries.reduce((sum,e)=>sum+signed(e),0));
   const accountBalances=Array.from(entries.reduce((m,e)=>m.set(e.account,round((m.get(e.account)||0)+signed(e))),new Map<string,number>()).entries()).sort((a,b)=>a[0].localeCompare(b[0]));
+  const businessBalance=round(entries.filter(e=>e.source==="business").reduce((sum,e)=>sum+signed(e),0));
+  const existingBalance=round(entries.filter(e=>e.source==="existing").reduce((sum,e)=>sum+signed(e),0));
   const selected=entries.filter(e=>e.transaction_date.startsWith(month));
   const deposits=round(selected.filter(e=>e.kind==="deposit").reduce((sum,e)=>sum+e.amount,0));
   const withdrawals=round(selected.filter(e=>e.kind==="withdrawal").reduce((sum,e)=>sum+e.amount,0));
-  const net=round(deposits-withdrawals);
+  const net=round(selected.filter(e=>e.source==="business").reduce((sum,e)=>sum+signed(e),0));
   const estimated=round(received-costs-expenses);
-  const available=round(estimated-balance);
+  const available=round(estimated-businessBalance);
   const canCalculate=ready&&expenseReady;
   const pct=target>0?Math.max(0,Math.min(100,net/target*100)):0;
   const submit=async()=>{
-    if(lock.current||!ready||!expenseReady)return;
+    if(lock.current||!ready||(source==="business"&&!expenseReady))return;
     const n=round(Number(amount)),name=account.trim();
     setError("");setMessage("");
     if(!Number.isFinite(n)||n<=0||n>999999999999.99||!name||!date||date>day){setError("Enter a valid amount, account and date (not in the future).");return;}
-    if(kind==="deposit"&&n>available){setError("Deposit exceeds estimated unallocated cash. Check your recorded payments and costs.");return;}
-    if(kind==="withdrawal"&&n>(accountBalances.find(a=>a[0]===name)?.[1]||0)){setError("Withdrawal exceeds the recorded savings in this account.");return;}
+    if(kind==="deposit"&&source==="business"&&n>available&&!window.confirm("This exceeds estimated business cash. Record anyway? Your estimated available cash may become negative. For previously saved money, choose Existing / opening savings instead."))return;
+    if(kind==="withdrawal"&&n>round(entries.filter(e=>e.account===name&&e.source===source).reduce((sum,e)=>sum+signed(e),0))){setError("Withdrawal exceeds the recorded savings in this account.");return;}
     lock.current=true;setBusy(true);
     try{
-      const {error}=await supabase.from("savings_transactions").insert({user_id:userId,transaction_date:date,kind,amount:n,account:name,notes:notes.trim()});
+      const {error}=await supabase.from("savings_transactions").insert({user_id:userId,transaction_date:date,kind,source,amount:n,account:name,notes:notes.trim()});
       if(error)throw error;
       setAmount("");setNotes("");setMessage("Savings transfer recorded. No money was moved by the app.");await load();
     }catch{setError("Transfer could not be saved. Refresh and check your history before retrying.");}finally{lock.current=false;setBusy(false);}
@@ -922,11 +925,11 @@ function CashSavingsPanel({userId,received,costs,expenses,expenseReady,complete}
   };
   const exportSavings=()=>{
     const cell=(v:unknown)=>{let t=String(v??"");if(/^[=+@\-\t\r\n]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"';};
-    const csv=[["Date","Type","Amount LKR","Account","Notes"],...selected.map(e=>[e.transaction_date,e.kind,e.amount,e.account,e.notes]),[],["Monthly target",target],["Net savings",net]].map(row=>row.map(cell).join(",")).join("\r\n");
+    const csv=[["Date","Type","Source","Amount LKR","Account","Notes"],...selected.map(e=>[e.transaction_date,e.kind,e.source,e.amount,e.account,e.notes]),[],["Monthly target",target],["Net new business savings",net]].map(row=>row.map(cell).join(",")).join("\r\n");
     const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));const a=document.createElement("a");a.href=url;a.download="Harsh-Apex-Savings-"+month+".csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   };
 
-  const breakdown=[{label:"Project costs",value:costs,color:"#d97706"},{label:"Business expenses",value:expenses,color:"#dc2626"},{label:"Savings set aside",value:balance,color:"#7c3aed"},{label:"Available cash",value:available,color:"#16945b"}];
+  const breakdown=[{label:"Project costs",value:costs,color:"#d97706"},{label:"Business expenses",value:expenses,color:"#dc2626"},{label:"Business savings set aside",value:businessBalance,color:"#7c3aed"},{label:"Available cash",value:available,color:"#16945b"}];
   return <section className="panel cash-savings-panel" aria-labelledby="cash-savings-heading">
     <style>{`
       .cash-savings-panel{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;width:100%;max-width:100%;min-width:0;box-sizing:border-box;padding:20px}
@@ -977,11 +980,11 @@ function CashSavingsPanel({userId,received,costs,expenses,expenseReady,complete}
     <div className="cs-hero">
       <span><WalletCards size={18}/> Estimated available cash</span>
       <strong>{canCalculate?fmt(available):"Unavailable"}</strong>
-      <small>Money left after project costs, business expenses and savings.</small>
+      <small>Money left after project costs, business expenses and savings from business cash.</small>
     </div>
     <div className="cs-grid">
       <div className="cs-metric"><WalletCards color="#0875db"/><span>Payments received</span><strong>{fmt(received)}</strong></div>
-      <div className="cs-metric"><CircleDollarSign color="#8156d6"/><span>Total savings</span><strong>{ready?fmt(balance):"Unavailable"}</strong></div>
+      <div className="cs-metric"><CircleDollarSign color="#8156d6"/><span>Total savings</span><strong>{ready?fmt(balance):"Unavailable"}</strong></div><div className="cs-metric"><CircleDollarSign color="#16804b"/><span>Existing / opening savings</span><strong>{ready?fmt(existingBalance):"Unavailable"}</strong></div><div className="cs-metric"><WalletCards color="#8156d6"/><span>Business savings</span><strong>{ready?fmt(businessBalance):"Unavailable"}</strong></div>
     </div>
     <section className="cs-section" aria-label="Cash breakdown">
       <h3>Where your money goes</h3>
@@ -990,17 +993,17 @@ function CashSavingsPanel({userId,received,costs,expenses,expenseReady,complete}
       {canCalculate&&received>0&&available>=0&&breakdown.every(x=>x.value>=0)&&<div className="cs-bar" aria-label="Cash allocation">{breakdown.map(x=><div key={x.label} style={{width:Math.max(0,x.value)/received*100+"%",background:x.color}}/>)}</div>}
       {!complete&&<p className="cs-note cs-warning">Some project costs are missing. Your available cash may be lower than shown.</p>}
       {canCalculate&&available<0&&<p role="alert" className="cs-note cs-warning">Cash shortfall: {fmt(-available)}. Review your records.</p>}
-      <p className="cs-muted">Based on recorded payments, not your actual bank balance. Savings do not reduce profit. Overlapping documents, taxes and unrecorded costs may affect the estimate.</p>
+      <p className="cs-muted">Based on recorded payments, not your actual bank balance. Savings do not reduce profit. Existing / opening savings are tracked separately from recorded business cash. Overlapping documents, taxes and unrecorded costs may affect the estimate.</p>
     </section>
     <section className="cs-section">
       <h3>Monthly savings goal</h3>
       <p className="cs-muted">Choose a month and set the amount you want to save.</p>
       <div className="cs-fields"><Field label="Month"><input type="month" required value={month} onChange={e=>{if(e.target.value)setMonth(e.target.value);}}/></Field><Field label="Savings goal (LKR)"><input type="number" min="0" max="999999999999.99" step="0.01" value={targetDraft} onChange={e=>setTargetDraft(e.target.value)}/></Field></div>
       <button type="button" className="secondary cs-action" disabled={!ready||busy} onClick={()=>void saveTarget()}><Save size={16}/>Save goal</button>
-      <div className="cs-progress-label"><strong>{ready?fmt(net):"Unavailable"} saved this month</strong><span>{target>0?Math.round(pct)+"%":"No goal set"}</span></div>
+      <div className="cs-progress-label"><strong>{ready?fmt(net):"Unavailable"} new business savings this month</strong><span>{target>0?Math.round(pct)+"%":"No goal set"}</span></div>
       <div role="progressbar" aria-label="Monthly savings progress" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} className="cs-bar"><div style={{width:pct+"%",background:"#7c3aed"}}/></div>
-      <div className="cs-row"><span>Added this month</span><strong>{ready?fmt(deposits):"Unavailable"}</strong></div>
-      <div className="cs-row"><span>Withdrawn this month</span><strong>{ready?fmt(withdrawals):"Unavailable"}</strong></div>
+      <div className="cs-row"><span>All deposits this month</span><strong>{ready?fmt(deposits):"Unavailable"}</strong></div>
+      <div className="cs-row"><span>All withdrawals this month</span><strong>{ready?fmt(withdrawals):"Unavailable"}</strong></div>
       <div className="cs-row cs-total"><span>Still to save</span><strong>{ready&&target>0?fmt(Math.max(0,target-net)):"—"}</strong></div>
     </section>
     <form className="cs-section" onSubmit={e=>{e.preventDefault();void submit();}}>
@@ -1011,21 +1014,22 @@ function CashSavingsPanel({userId,received,costs,expenses,expenseReady,complete}
         <button type="button" className={(kind==="withdrawal"?"primary":"secondary")+" cs-action"} aria-pressed={kind==="withdrawal"} onClick={()=>setKind("withdrawal")}>Withdraw</button>
       </div>
       <div className="cs-fields">
+        <div className="cs-wide"><Field label="Money source"><select value={source} onChange={e=>{setSource(e.target.value as "business"|"existing");setError("");}}><option value="existing">Existing / opening savings</option><option value="business">From business income</option></select></Field><p className="cs-muted" style={{marginTop:6}}>{source==="existing"?"Record money already saved outside the recorded business cash. No invoice income limit applies. Withdrawals from this source do not affect business cash.":"Record money set aside from recorded business cash; it reduces estimated available cash, not profit."}</p></div>
         <Field label="Amount (LKR)"><input type="number" inputMode="decimal" min="0.01" max="999999999999.99" step="0.01" required placeholder="e.g. 5000" value={amount} onChange={e=>setAmount(e.target.value)}/></Field>
         <Field label="Date"><input type="date" required max={day} value={date} onChange={e=>setDate(e.target.value)}/></Field>
         <Field label="Savings account / name"><input list="savings-accounts" required maxLength={100} value={account} onChange={e=>setAccount(e.target.value)}/><datalist id="savings-accounts">{Array.from(new Set(["Savings","Cash savings",...accountBalances.map(a=>a[0])])).map(name=><option key={name} value={name}/>)}</datalist></Field>
         <Field label="Notes (optional)"><textarea maxLength={500} placeholder="e.g. December savings" value={notes} onChange={e=>setNotes(e.target.value)}/></Field>
       </div>
-      <button type="submit" className="primary cs-action" disabled={busy||!ready||!expenseReady}><Save size={16}/>{busy?"Saving…":kind==="deposit"?"Save deposit":"Save withdrawal"}</button>
+      <button type="submit" className="primary cs-action" disabled={busy||!ready||(source==="business"&&!expenseReady)}><Save size={16}/>{busy?"Saving…":kind==="deposit"?"Save deposit":"Save withdrawal"}</button>
       {error&&<div role="alert" className="cs-note cs-warning">{error} <button type="button" className="secondary" disabled={busy} onClick={()=>void load()}>Reload</button></div>}
       {message&&<p role="status" className="cs-note">{message}</p>}
     </form>
     <section className="cs-section"><h3>Savings by account</h3>{accountBalances.map(([name,value])=><div key={name} className="cs-row"><span>{name}</span><strong>{fmt(value)}</strong></div>)}{!accountBalances.length&&<p className="cs-muted">{ready?"No savings recorded yet.":"Loading savings…"}</p>}</section>
     <section className="cs-section">
       <div className="cs-history-head"><h3>History · {month}</h3><button className="secondary" type="button" disabled={!ready||!month} onClick={exportSavings}><Download size={16}/>CSV</button></div>
-      {selected.map(e=><div key={e.id} className="cs-entry"><div><strong style={{display:"block",fontSize:13}}>{e.kind==="deposit"?"Added savings":"Withdrew savings"}</strong><span className="cs-muted">{e.account} · {e.transaction_date}</span></div><strong style={{color:e.kind==="deposit"?"#16804b":"#b45309"}}>{e.kind==="deposit"?"+ ":"− "}{fmt(e.amount)}</strong>{e.notes&&<small>{e.notes}</small>}</div>)}
+      {selected.map(e=><div key={e.id} className="cs-entry"><div><strong style={{display:"block",fontSize:13}}>{e.kind==="deposit"?"Added savings":"Withdrew savings"}</strong><span className="cs-muted">{e.account} · {e.transaction_date} · {e.source==="existing"?"Existing savings":"Business income"}</span></div><strong style={{color:e.kind==="deposit"?"#16804b":"#b45309"}}>{e.kind==="deposit"?"+ ":"− "}{fmt(e.amount)}</strong>{e.notes&&<small>{e.notes}</small>}</div>)}
       {!selected.length&&<p className="cs-muted">{ready?"No transfers in this month.":"Loading savings…"}</p>}
-      <p className="cs-muted">History is permanent. Correct a mistake by recording the opposite transfer with a note.</p>
+      <p className="cs-muted">History is permanent. Correct a mistake by recording the opposite transfer with the same source and account. Existing balances are not counted toward new business savings goals.</p>
     </section>
   </section>;
 }
