@@ -47,7 +47,10 @@ export default function BillingApp() {
   const [mobileMenu, setMobileMenu] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [docs, setDocs] = useState<DocumentRecord[]>(seedDocs);
+  const [docs, setDocs] = useState<DocumentRecord[]>([]);
+  const [cloudReady,setCloudReady]=useState(false);
+  const [editingId,setEditingId]=useState("");
+  const saveLock=useRef(false);
   const [deletedDocs, setDeletedDocs] = useState<DocumentRecord[]>([]);
   const [customers, setCustomers] = useState<CustomerRecord[]>([]);
   const [customerSearch, setCustomerSearch] = useState("");
@@ -95,7 +98,7 @@ export default function BillingApp() {
 
   useEffect(() => {
     const saved = localStorage.getItem("harsh-apex-documents");
-    if (saved) setDocs(JSON.parse(saved));
+    // Cloud records are authoritative; never automatically restore stale local records.
     const savedSignature = localStorage.getItem("harsh-apex-signature");
     if (savedSignature) setSignature(savedSignature);
     const savedLogo = localStorage.getItem("harsh-apex-custom-logo");
@@ -106,8 +109,11 @@ export default function BillingApp() {
   const totals = useMemo(() => calcTotals(items, advancePct, paid), [items, advancePct, paid]);
   const { total, advance, due } = totals;
   const [aiContext, setAiContext] = useState<{ draftId: string; conversationId: string | null; phone: string; warnings: string[] } | null>(null);
-  const nextNumber = `${type === "Quotation" ? "HA-QTN" : type === "Payment Receipt" ? "HA-RCP" : type === "Full Payment Invoice" ? "HA-INV" : "HA-ADV"}-2026-${String(docs.length + 1).padStart(3, "0")}`;
-  const effectiveNumber = customNumber.trim() || nextNumber;
+  const year=issueDate.slice(0,4)||String(new Date().getFullYear());
+  const nextSequence=Math.max(0,...[...docs,...deletedDocs].map(d=>{const match=d.id.match(new RegExp("^HA-[A-Z]+-"+year+"-([0-9]+)$"));return match?Number(match[1]):0;}))+1;
+  const nextNumber = `${type === "Quotation" ? "HA-QTN" : type === "Payment Receipt" ? "HA-RCP" : type === "Full Payment Invoice" ? "HA-INV" : "HA-ADV"}-${year}-${String(nextSequence).padStart(3,"0")}`;
+  const effectiveNumber = editingId || customNumber.trim() || nextNumber;
+  const newDocument=()=>{setEditingId("");setCustomNumber("");setCustomer("");setWebsite("");setEmail("");setPhone("");setPaid(0);setStatus("Pending");setIssueDate(new Date(Date.now()+5.5*3600000).toISOString().slice(0,10));setDueDate("");setItems([{id:Date.now(),name:"",description:"",qty:1,price:0}]);setInstallationDetails("");setSerialDetails("");setSoftwareDetails("");setWarrantyDetails("");setAiContext(null);setActive("create");};
 
   const notify = (message: string) => { setToast(message); setTimeout(() => setToast(""), 2600); };
   const loadCloudDocuments = async (currentUser: User) => {
@@ -142,45 +148,14 @@ export default function BillingApp() {
       notes: row.notes,
       updatedAt: row.updated_at,
     })));
-    const { data, error } = await supabase
-      .from("documents")
-      .select("document_number, customer_name, document_type, total, paid, status, issue_date, snapshot, deleted_at")
-      .order("created_at", { ascending: false });
-    if (error) { notify("Could not load cloud documents"); return; }
-    if (data?.length) {
-      const cloudDocs: DocumentRecord[] = data.map(row => ({
-        id: row.document_number,
-        customer: row.customer_name,
-        type: row.document_type as DocType,
-        total: Number(row.total),
-        paid: Number(row.paid),
-        status: row.status as Status,
-        date: row.issue_date,
-        snapshot: row.snapshot,
-        deletedAt: row.deleted_at,
-      }));
-      const activeDocuments = cloudDocs.filter(document => !document.deletedAt);
-      const backupDocuments = cloudDocs.filter(document => document.deletedAt);
-      setDocs(activeDocuments);
-      setDeletedDocs(backupDocuments);
-      localStorage.setItem("harsh-apex-documents", JSON.stringify(activeDocuments));
-      return;
+    const cloudDocs:DocumentRecord[]=[];
+    for(let offset=0;;offset+=500){
+      const {data,error}=await supabase.from("documents").select("document_number, customer_name, document_type, total, paid, status, issue_date, snapshot, deleted_at").eq("user_id",currentUser.id).order("created_at",{ascending:false}).order("document_number").range(offset,offset+499);
+      if(error){notify("Could not load cloud documents. Saving disabled until refresh.");setCloudReady(false);return;}
+      cloudDocs.push(...(data||[]).map(row=>({id:row.document_number,customer:row.customer_name,type:row.document_type as DocType,total:Number(row.total),paid:Number(row.paid),status:row.status as Status,date:row.issue_date,snapshot:row.snapshot,deletedAt:row.deleted_at})));
+      if(!data||data.length<500)break;
     }
-    const localDocs: DocumentRecord[] = JSON.parse(localStorage.getItem("harsh-apex-documents") || "[]");
-    const migrateDocs = localDocs.length ? localDocs : docs;
-    if (migrateDocs.length) {
-      await supabase.from("documents").upsert(migrateDocs.map(document => ({
-        user_id: currentUser.id,
-        document_number: document.id,
-        customer_name: document.customer,
-        document_type: document.type,
-        total: document.total,
-        paid: document.paid,
-        status: document.status,
-        issue_date: document.date,
-        snapshot: document.snapshot || {},
-      })), { onConflict: "user_id,document_number" });
-    }
+    setDocs(cloudDocs.filter(d=>!d.deletedAt));setDeletedDocs(cloudDocs.filter(d=>d.deletedAt));setCloudReady(true);
   };
 
   useEffect(() => {
@@ -196,8 +171,8 @@ export default function BillingApp() {
   }, []);
 
   useEffect(() => {
-    if (user) loadCloudDocuments(user);
-  }, [user]);
+    setCloudReady(false);if(user)void loadCloudDocuments(user);else{setDocs([]);setDeletedDocs([]);}
+  }, [user?.id]);
   const updateItem = (id: number, field: keyof Item, value: string | number | boolean) => setItems(items.map(i => i.id === id ? { ...i, [field]: value } : i));
   const addItem = () => setItems([...items, { id: Date.now(), name: "New service", description: "", qty: 1, price: 0 }]);
   const handleLogo = (file?: File) => {
@@ -264,28 +239,21 @@ export default function BillingApp() {
     notify(error ? "Settings could not sync" : "Business settings saved to cloud");
   };
 
-  const saveDocument = async () => {
-    const paidForDocument = type === "Payment Receipt" ? total : paid;
-    const effectiveStatus: Status = type === "Payment Receipt" || (paidForDocument >= total && total > 0) ? "Paid" : paidForDocument > 0 ? "Partially Paid" : status;
-    const snapshot = { ...(docs.find(d=>d.id===effectiveNumber)?.snapshot||{}), customer, website, email, phone, type, status: effectiveStatus, issueDate, dueDate, paid:paidForDocument, advancePct, notes, items, installationDetails, serialDetails, softwareDetails, warrantyDetails, businessName, businessWebsite, businessPhone, businessEmail, signerName, signerTitle, brandMessage, terms };
-    const record: DocumentRecord = { id: effectiveNumber, customer, type, total, paid:paidForDocument, status: effectiveStatus, date: issueDate, snapshot };
-    const updated = [record, ...docs.filter(document => document.id !== effectiveNumber)];
-    setDocs(updated);
-    localStorage.setItem("harsh-apex-documents", JSON.stringify(updated));
-    if (user) {
-      const { error } = await supabase.from("documents").upsert({
-        user_id: user.id,
-        document_number: effectiveNumber,
-        customer_name: customer,
-        document_type: type,
-        total,
-        paid:paidForDocument,
-        status: effectiveStatus,
-        issue_date: issueDate,
-        snapshot,
-        deleted_at: null,
-      }, { onConflict: "user_id,document_number" });
-      if (!error && customer.trim()) {
+  const saveDocument = async ():Promise<boolean> => {
+    if(!user||!cloudReady){notify("Cloud connection required before saving");return false;}
+    if(saveLock.current)return false;
+    if(!customer.trim()){notify("Enter customer name");return false;}
+    saveLock.current=true;setSaving(true);
+    try{
+      const paidForDocument=type==="Payment Receipt"?total:paid;
+      const effectiveStatus:Status=type==="Payment Receipt"||(paidForDocument>=total&&total>0)?"Paid":paidForDocument>0?"Partially Paid":status;
+      const snapshot={...(editingId?docs.find(d=>d.id===editingId)?.snapshot||{}:{}),customer,website,email,phone,type,status:effectiveStatus,issueDate,dueDate,paid:paidForDocument,advancePct,notes,items,installationDetails,serialDetails,softwareDetails,warrantyDetails,businessName,businessWebsite,businessPhone,businessEmail,signerName,signerTitle,brandMessage,terms};
+      const payload={customer_name:customer,document_type:type,total,paid:paidForDocument,status:effectiveStatus,issue_date:issueDate,snapshot};
+      const result=editingId?await supabase.from("documents").update(payload).eq("user_id",user.id).eq("document_number",editingId).is("deleted_at",null).select("document_number").single():await supabase.from("documents").insert({...payload,user_id:user.id,document_number:effectiveNumber}).select("document_number").single();
+      if(result.error){notify(result.error.code==="23505"?"Number already used. Refresh and choose a new number; existing invoice is safe.":result.error.message||"Cloud save failed");return false;}
+      const record:DocumentRecord={id:effectiveNumber,customer,type,total,paid:paidForDocument,status:effectiveStatus,date:issueDate,snapshot};
+      setDocs(current=>[record,...current.filter(d=>d.id!==record.id)]);setEditingId(record.id);setCustomNumber(record.id);
+      if(customer.trim()){
         const { data: savedCustomer } = await supabase.from("customers").upsert({
           user_id: user.id,
           name: customer.trim(),
@@ -299,10 +267,8 @@ export default function BillingApp() {
           setCustomers(current => [synced, ...current.filter(item => item.id !== synced.id && item.name !== synced.name)]);
         }
       }
-      notify(error ? "Saved locally - cloud sync failed" : "Document and customer saved to cloud");
-    } else {
-      notify("Document saved locally");
-    }
+      notify("Document saved securely to cloud");return true;
+    }catch(e){notify(e instanceof Error?e.message:"Cloud save failed");return false;}finally{saveLock.current=false;setSaving(false);}
   };
 
   const smsEventFor = (documentType: DocType, amountPaid: number, documentStatus: Status) =>
@@ -321,7 +287,7 @@ export default function BillingApp() {
   };
 
   const saveAndSendSms = async () => {
-    await saveDocument();
+    if(!await saveDocument())return;
     const effectiveStatus: Status = paid >= total && total > 0 ? "Paid" : paid > 0 ? "Partially Paid" : status;
     await sendSavedDocumentSms({ id:effectiveNumber, customer, type, total, paid, status:effectiveStatus, date:issueDate, snapshot:{phone} });
   };
@@ -384,9 +350,9 @@ export default function BillingApp() {
   };
 
   const deleteDocument = async (document: DocumentRecord) => {
-    if (!user || !window.confirm(`Move ${document.id} to Backup & Restore? You can restore it later.`)) return;
+    if (!user || !cloudReady || !window.confirm(`Move ${document.id} to Backup & Restore? You can restore it later.`)) return;
     const deletedAt = new Date().toISOString();
-    const { error } = await supabase.from("documents").update({ deleted_at: deletedAt }).eq("document_number", document.id);
+    const { error } = await supabase.from("documents").update({ deleted_at: deletedAt }).eq("user_id",user.id).eq("document_number", document.id).is("deleted_at",null).select("id").single();
     if (error) { notify("Invoice could not be moved to backup"); return; }
     const activeDocuments = docs.filter(item => item.id !== document.id);
     setDocs(activeDocuments);
@@ -397,7 +363,7 @@ export default function BillingApp() {
 
   const restoreDocument = async (document: DocumentRecord) => {
     if (!user) return;
-    const { error } = await supabase.from("documents").update({ deleted_at: null }).eq("document_number", document.id);
+    const { error } = await supabase.from("documents").update({ deleted_at: null }).eq("user_id",user.id).eq("document_number", document.id).not("deleted_at","is",null).select("id").single();
     if (error) { notify("Invoice could not be restored"); return; }
     const restored = { ...document, deletedAt: null };
     const activeDocuments = [restored, ...docs.filter(item => item.id !== document.id)];
@@ -433,12 +399,13 @@ export default function BillingApp() {
     setSignerTitle(s.signerTitle || signerTitle);
     setBrandMessage(s.brandMessage || brandMessage);
     setTerms(s.terms || terms);
+    setEditingId(document.id);
     setCustomNumber(document.id);
     setActive("create");
     notify("Document loaded for editing");
   };
 
-  const downloadPdf = () => { buildPdf("save"); };
+  const downloadPdf = async () => { if(await saveDocument())await buildPdf("save"); };
   const buildPdf = async (mode: "save" | "base64", filenameNumber = effectiveNumber, filenameCustomer = customer): Promise<string | null> => {
     const element = invoiceRef.current;
     if (!element) return null;
@@ -490,7 +457,7 @@ export default function BillingApp() {
     if (!aiContext) return;
     if (!items.length || items.some(i => i.price <= 0 && !i.free)) { notify("Enter every unit price before sending"); return; }
     if (!window.confirm(`Approve and send ${effectiveNumber} to ${aiContext.phone} via WhatsApp?\n\nTotal: LKR ${money(total)}\nAdvance (${advancePct}%): LKR ${money(advance)}\nPaid: LKR ${money(paid)}`)) return;
-    await saveDocument();
+    if(!await saveDocument())return;
     const base64 = await buildPdf("base64");
     if (!base64) { notify("PDF could not be generated"); return; }
     try {
@@ -500,7 +467,7 @@ export default function BillingApp() {
   };
 
   const downloadPng = async () => {
-    if (!invoiceRef.current) return;
+    if (!invoiceRef.current || !await saveDocument()) return;
     setSaving(true);
     try {
       const html2canvas = (await import("html2canvas")).default;
@@ -531,10 +498,10 @@ export default function BillingApp() {
         <div className="sidebar-user"><div className="avatar">CH</div><div><strong>{user.email?.split("@")[0] || "Administrator"}</strong><span>Cloud connected</span></div><button onClick={()=>supabase.auth.signOut()}>Sign out</button></div>
       </aside>
       <main>
-        <header className="topbar"><button className="menu" onClick={() => setMobileMenu(true)}><Menu/></button><div><h1>{active === "create" ? "Document Studio" : active[0].toUpperCase() + active.slice(1)}</h1><p>Harsh Apex Digital Solutions</p></div><button className="primary" onClick={() => setActive("create")}><Plus size={18}/>New Document</button></header>
+        <header className="topbar"><button className="menu" onClick={() => setMobileMenu(true)}><Menu/></button><div><h1>{active === "create" ? "Document Studio" : active[0].toUpperCase() + active.slice(1)}</h1><p>Harsh Apex Digital Solutions</p></div><button className="primary" onClick={newDocument}><Plus size={18}/>New Document</button></header>
 
         {active === "dashboard" && <section className="page dashboard-page">
-          <div className="welcome"><div><span className="eyebrow">BUSINESS OVERVIEW</span><h2>Good day, Chamilka.</h2><p>All-time confirmed document totals. Open quotations and standalone receipts are excluded from these totals; see Reports for separate breakdowns.</p></div><button onClick={() => setActive("create")}><FilePlus2/>Create document</button></div>
+          <div className="welcome"><div><span className="eyebrow">BUSINESS OVERVIEW</span><h2>Good day, Chamilka.</h2><p>All-time confirmed document totals. Open quotations and standalone receipts are excluded from these totals; see Reports for separate breakdowns.</p></div><button onClick={newDocument}><FilePlus2/>Create document</button></div>
           <div className="stats">
             <Stat icon={CircleDollarSign} label="Project value" value={`LKR ${money(financialTotals(docs).total)}`} hint="All time · confirmed documents" tone="blue"/>
             <Stat icon={WalletCards} label="Payments received" value={`LKR ${money(financialTotals(docs).received)}`} hint="All time · confirmed documents" tone="green"/>
@@ -542,7 +509,7 @@ export default function BillingApp() {
             <Stat icon={FileText} label="Documents" value={String(docs.length)} hint="Invoices & quotations" tone="purple"/>
             <Stat icon={UsersRound} label="Customers" value={String(customers.length)} hint="Saved contacts" tone="cyan"/>
           </div>
-          <div className="grid-two"><div className="panel"><PanelTitle title="Recent documents" sub="Your latest billing activity"/><DocumentTable docs={docs.slice(0,5)} onSave={updateSavedDocument} onEdit={editDocument} onDelete={deleteDocument} onWhatsApp={shareQuotationWhatsApp} onDownload={downloadSavedDocument} onSms={sendSavedDocumentSms}/></div><div className="panel quick"><PanelTitle title="Quick actions" sub="Start your most common tasks"/><button onClick={()=>{setType("Quotation");setActive("create")}}><span><FileText/></span><div><strong>New quotation</strong><small>Prepare a project estimate</small></div></button><button onClick={()=>{setType("Advance Payment Invoice");setActive("create")}}><span><ReceiptText/></span><div><strong>Advance invoice</strong><small>Request an upfront payment</small></div></button><button onClick={()=>setActive("customers")}><span><UserRound/></span><div><strong>Add customer</strong><small>Save new client details</small></div></button></div></div>
+          <div className="grid-two"><div className="panel"><PanelTitle title="Recent documents" sub="Your latest billing activity"/><DocumentTable docs={docs.slice(0,5)} onSave={updateSavedDocument} onEdit={editDocument} onDelete={deleteDocument} onWhatsApp={shareQuotationWhatsApp} onDownload={downloadSavedDocument} onSms={sendSavedDocumentSms}/></div><div className="panel quick"><PanelTitle title="Quick actions" sub="Start your most common tasks"/><button onClick={()=>{newDocument();setType("Quotation")}}><span><FileText/></span><div><strong>New quotation</strong><small>Prepare a project estimate</small></div></button><button onClick={()=>{newDocument();setType("Advance Payment Invoice")}}><span><ReceiptText/></span><div><strong>Advance invoice</strong><small>Request an upfront payment</small></div></button><button onClick={()=>setActive("customers")}><span><UserRound/></span><div><strong>Add customer</strong><small>Save new client details</small></div></button></div></div>
         </section>}
 
         {active === "reports" && <ReportsSection userId={user.id} docs={docs} onCost={async(document,cost)=>{
@@ -555,9 +522,9 @@ export default function BillingApp() {
         }}/>}
         {active === "create" && <section className="page create-page">
           <div className="sms-sendbar"><div><MessageSquareText/><span><strong>Customer SMS</strong><small>Save and send a secure document link through Text.lk</small></span></div><select value={smsLanguage} onChange={e=>setSmsLanguage(e.target.value as typeof smsLanguage)}><option value="english">English</option><option value="sinhala">සිංහල</option><option value="singlish">Singlish</option></select><button className="secondary" onClick={saveAndSendSms} disabled={saving||!phone}><Send size={17}/>{saving?"Sending…":"Send SMS"}</button></div>
-          <div className="studio-toolbar"><div><span className="eyebrow">LIVE DOCUMENT BUILDER</span><h2>Create a polished document</h2></div><div>{aiContext&&<button className="primary" onClick={approveAndSend} disabled={saving}><Check size={17}/>Approve &amp; send via WhatsApp</button>}<button className="secondary" onClick={saveDocument}><Save size={17}/>Save</button><button className="primary" onClick={downloadPdf} disabled={saving}><Download size={17}/>{saving ? "Generating..." : "Download A4 PDF"}</button><button className="secondary" onClick={downloadPng} disabled={saving}><Download size={17}/>PNG</button></div></div>{aiContext&&<div className="export-note ai-note"><strong>AI quotation for {aiContext.phone}.</strong> Review every field before approving.{aiContext.warnings.map((w,i)=><span key={i}> ⚠ {w}</span>)} <button className="link-btn" onClick={()=>setAiContext(null)}>Dismiss</button></div>}<div className="export-note"><strong>A4 PDF:</strong> direct mobile download in standard 210 × 297 mm invoice size. <strong>PNG:</strong> optional high-resolution image export.</div>
+          <div className="studio-toolbar"><div><span className="eyebrow">LIVE DOCUMENT BUILDER</span><h2>Create a polished document</h2></div><div>{aiContext&&<button className="primary" onClick={approveAndSend} disabled={saving}><Check size={17}/>Approve &amp; send via WhatsApp</button>}<button className="secondary" disabled={saving||!cloudReady} onClick={saveDocument}><Save size={17}/>Save</button><button className="primary" onClick={downloadPdf} disabled={saving}><Download size={17}/>{saving ? "Generating..." : "Download A4 PDF"}</button><button className="secondary" onClick={downloadPng} disabled={saving}><Download size={17}/>PNG</button></div></div>{aiContext&&<div className="export-note ai-note"><strong>AI quotation for {aiContext.phone}.</strong> Review every field before approving.{aiContext.warnings.map((w,i)=><span key={i}> ⚠ {w}</span>)} <button className="link-btn" onClick={()=>setAiContext(null)}>Dismiss</button></div>}<div className="export-note"><strong>A4 PDF:</strong> direct mobile download in standard 210 × 297 mm invoice size. <strong>PNG:</strong> optional high-resolution image export.</div>
           <div className="builder-layout"><div className="form-panel">
-            <FormSection title="Document details"><div className="field-grid"><Field label="Document type"><select value={type} onChange={e=>setType(e.target.value as DocType)}><option>Quotation</option><option>Advance Payment Invoice</option><option>Full Payment Invoice</option><option>Payment Receipt</option></select></Field><Field label="Payment status"><select value={status} onChange={e=>setStatus(e.target.value as Status)}><option>Pending</option><option>Partially Paid</option><option>Paid</option><option>Unpaid</option><option>Overdue</option></select></Field><Field label="Issue date"><input type="date" value={issueDate} onChange={e=>setIssueDate(e.target.value)}/></Field><Field label="Due date"><input type="date" value={dueDate} onChange={e=>setDueDate(e.target.value)}/></Field><Field label="Custom document number"><input value={customNumber} onChange={e=>setCustomNumber(e.target.value)} placeholder={nextNumber}/></Field></div></FormSection>
+            <FormSection title="Document details"><div className="field-grid"><Field label="Document type"><select value={type} onChange={e=>setType(e.target.value as DocType)}><option>Quotation</option><option>Advance Payment Invoice</option><option>Full Payment Invoice</option><option>Payment Receipt</option></select></Field><Field label="Payment status"><select value={status} onChange={e=>setStatus(e.target.value as Status)}><option>Pending</option><option>Partially Paid</option><option>Paid</option><option>Unpaid</option><option>Overdue</option></select></Field><Field label="Issue date"><input type="date" value={issueDate} onChange={e=>setIssueDate(e.target.value)}/></Field><Field label="Due date"><input type="date" value={dueDate} onChange={e=>setDueDate(e.target.value)}/></Field><Field label="Custom document number"><input value={customNumber} readOnly={!!editingId} onChange={e=>setCustomNumber(e.target.value)} placeholder={nextNumber}/></Field></div></FormSection>
             <FormSection title="PDF branding & company"><div className="field-grid"><Field label="Business name"><input value={businessName} onChange={e=>setBusinessName(e.target.value)}/></Field><Field label="Website"><input value={businessWebsite} onChange={e=>setBusinessWebsite(e.target.value)}/></Field><Field label="Phone"><input value={businessPhone} onChange={e=>setBusinessPhone(e.target.value)}/></Field><Field label="Email"><input value={businessEmail} onChange={e=>setBusinessEmail(e.target.value)}/></Field><Field label="Signer name"><input value={signerName} onChange={e=>setSignerName(e.target.value)}/></Field><Field label="Signer title"><input value={signerTitle} onChange={e=>setSignerTitle(e.target.value)}/></Field></div><Field label="Header message"><textarea value={brandMessage} onChange={e=>setBrandMessage(e.target.value)}/></Field><Field label="Terms & conditions - one item per line"><textarea value={terms} onChange={e=>setTerms(e.target.value)}/></Field><div className="signature-upload"><label><span>PDF LOGO</span><input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>handleLogo(e.target.files?.[0])}/></label>{customLogo&&<div><img src={customLogo} alt="Uploaded logo"/><button type="button" onClick={()=>{setCustomLogo("");localStorage.removeItem("harsh-apex-custom-logo")}}>Use default</button></div>}</div></FormSection>
             <FormSection title="Customer"><div className="field-grid"><Field label="Customer / Company"><input value={customer} onChange={e=>setCustomer(e.target.value)}/></Field><Field label="Website"><input value={website} onChange={e=>setWebsite(e.target.value)}/></Field><Field label="Phone / WhatsApp"><input value={phone} onChange={e=>setPhone(e.target.value)} placeholder="077 066 3154"/></Field><Field label="Email"><input value={email} onChange={e=>setEmail(e.target.value)} placeholder="client@email.com"/></Field></div></FormSection>
             <FormSection title="Services & items"><div className="item-editor">{items.map((item,index)=><div className="edit-item" key={item.id}><span className="item-no">{index+1}</span><div><input value={item.name} onChange={e=>updateItem(item.id,"name",e.target.value)}/><input className="muted-input" value={item.description} onChange={e=>updateItem(item.id,"description",e.target.value)} placeholder="Short description"/></div><input className="qty-input" type="number" min="1" value={item.qty} onChange={e=>updateItem(item.id,"qty",Number(e.target.value))}/><input className="price-input" type="number" min="0" value={item.price} onChange={e=>updateItem(item.id,"price",Number(e.target.value))}/><button onClick={()=>setItems(items.filter(i=>i.id!==item.id))}><Trash2 size={17}/></button></div>)}<button className="add-line" onClick={addItem}><Plus size={16}/>Add line item</button></div></FormSection>
@@ -567,10 +534,10 @@ export default function BillingApp() {
         </section>}
 
         {active === "documents" && <section className="page"><div className="panel"><PanelTitle title="All documents" sub="Select a type and payment status, save it, then share by WhatsApp, PDF or SMS"/><div className="search"><Search size={18}/><input placeholder="Search documents..."/></div><DocumentTable docs={docs} onSave={updateSavedDocument} onEdit={editDocument} onDelete={deleteDocument} onThank={sendThankYouSms} onWhatsApp={shareQuotationWhatsApp} onDownload={downloadSavedDocument} onSms={sendSavedDocumentSms}/></div></section>}
-        {active === "quotations" && <section className="page quotation-page"><div className="quotation-heading"><div><span className="eyebrow">SALES WORKFLOW</span><h2>Quotations</h2><p>Track sent status, payments and outstanding balances. Every confirmed change can be reversed.</p></div><button className="primary" onClick={()=>{setType("Quotation");setActive("create")}}><Plus size={17}/>New quotation</button></div><div className="quotation-list">{docs.filter(d=>d.type==="Quotation").length ? docs.filter(d=>d.type==="Quotation").map(document=><QuotationCard key={document.id} document={document} onEdit={editDocument} onUpdate={updateQuotation} onReverse={reverseQuotation} onWhatsApp={shareQuotationWhatsApp} onDownload={downloadSavedDocument} onSms={sendSavedDocumentSms}/>) : <div className="panel quotation-empty"><FileText/><strong>No quotations yet</strong><span>Create your first quotation to start tracking it here.</span></div>}</div></section>}
+        {active === "quotations" && <section className="page quotation-page"><div className="quotation-heading"><div><span className="eyebrow">SALES WORKFLOW</span><h2>Quotations</h2><p>Track sent status, payments and outstanding balances. Every confirmed change can be reversed.</p></div><button className="primary" onClick={()=>{newDocument();setType("Quotation")}}><Plus size={17}/>New quotation</button></div><div className="quotation-list">{docs.filter(d=>d.type==="Quotation").length ? docs.filter(d=>d.type==="Quotation").map(document=><QuotationCard key={document.id} document={document} onEdit={editDocument} onUpdate={updateQuotation} onReverse={reverseQuotation} onWhatsApp={shareQuotationWhatsApp} onDownload={downloadSavedDocument} onSms={sendSavedDocumentSms}/>) : <div className="panel quotation-empty"><FileText/><strong>No quotations yet</strong><span>Create your first quotation to start tracking it here.</span></div>}</div></section>}
         {active === "backup" && <section className="page backup-page"><div className="backup-heading"><div><span className="eyebrow">SAFE RECOVERY</span><h2>Backup & Restore</h2><p>Deleted invoices remain securely stored with customer, payment and item details.</p></div><span className="backup-count">{deletedDocs.length} backups</span></div><div className="panel"><PanelTitle title="Deleted invoices" sub="Restore a complete document whenever you need it"/><BackupTable docs={deletedDocs} onRestore={restoreDocument}/></div></section>}
         {active === "customers" && <CustomerDirectory customers={customers} search={customerSearch} onSearch={setCustomerSearch} draft={customerDraft} onDraft={setCustomerDraft} onSave={saveCustomer} onEdit={setCustomerDraft} onUse={useCustomer} onThank={sendThankYouSms} saving={customerSaving}/>}
-        {active === "leads" && <WhatsAppLeads onQuote={(lead: WhatsAppLead) => { setCustomer(lead.business_name || lead.contact_name); setPhone("+" + lead.phone); setType("Quotation"); setItems([{ id: Date.now(), name: lead.service || "Requested Service", description: lead.summary || "", qty: 1, price: 0 }]); setActive("create"); notify("Lead details added to quotation"); }}/>} 
+        {active === "leads" && <WhatsAppLeads onQuote={(lead: WhatsAppLead) => { newDocument(); setCustomer(lead.business_name || lead.contact_name); setPhone("+" + lead.phone); setType("Quotation"); setItems([{ id: Date.now(), name: lead.service || "Requested Service", description: lead.summary || "", qty: 1, price: 0 }]); setActive("create"); notify("Lead details added to quotation"); }}/>} 
         {active === "ai-agent" && <AIAgentModule user={user}/>} 
         {active === "analysis" && <ConversationAnalysis onOpenDocument={(q: QuotePayload) => {
           // Load ONLY this customer's data and reset everything left over from the previous document.
