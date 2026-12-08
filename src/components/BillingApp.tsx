@@ -925,44 +925,107 @@ function CashSavingsPanel({userId,received,costs,expenses,expenseReady,complete}
     const csv=[["Date","Type","Amount LKR","Account","Notes"],...selected.map(e=>[e.transaction_date,e.kind,e.amount,e.account,e.notes]),[],["Monthly target",target],["Net savings",net]].map(row=>row.map(cell).join(",")).join("\r\n");
     const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));const a=document.createElement("a");a.href=url;a.download="Harsh-Apex-Savings-"+month+".csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   };
-  const breakdown=[{label:"Direct project costs",value:costs,color:"#d97706"},{label:"Operating expenses",value:expenses,color:"#dc2626"},{label:"Reserved savings",value:balance,color:"#7c3aed"},{label:"Unallocated cash",value:available,color:"#16945b"}];
-  return <div className="panel" style={{display:"grid",gap:18}}>
-    <div><span className="eyebrow">CASH ALLOCATION</span><h3 style={{margin:"5px 0"}}>Cash Management &amp; Savings</h3><p>All-time recorded amounts · independent of the document report date filter.</p></div>
-    <div className="stats">
-      <Stat icon={WalletCards} label="Recorded collections" value={fmt(received)} hint="All-time confirmed documents" tone="blue"/>
-      <Stat icon={CircleDollarSign} label="Reserved savings" value={ready?fmt(balance):"Unavailable"} hint="Deposits minus withdrawals" tone="purple"/>
-      <Stat icon={WalletCards} label="Estimated available cash" value={canCalculate?fmt(available):"Unavailable"} hint="After recorded costs, expenses and savings" tone="green"/>
+
+  const breakdown=[{label:"Project costs",value:costs,color:"#d97706"},{label:"Business expenses",value:expenses,color:"#dc2626"},{label:"Savings set aside",value:balance,color:"#7c3aed"},{label:"Available cash",value:available,color:"#16945b"}];
+  return <section className="panel cash-savings-panel" aria-labelledby="cash-savings-heading">
+    <style>{`
+      .cash-savings-panel{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;width:100%;max-width:100%;min-width:0;box-sizing:border-box;padding:20px}
+      .cash-savings-panel *{box-sizing:border-box;min-width:0}
+      .cash-savings-panel h3,.cash-savings-panel p{margin:0}
+      .cash-savings-panel h3{font-size:16px;line-height:1.35;overflow-wrap:anywhere}
+      .cash-savings-panel .cs-heading{font-size:clamp(19px,3.5vw,25px);margin:6px 0}
+      .cash-savings-panel .cs-muted{font-size:12px;line-height:1.55;color:var(--muted,#6f7d92);overflow-wrap:anywhere}
+      .cash-savings-panel .cs-hero{background:linear-gradient(130deg,#102d51,#155c64);color:#fff;border-radius:14px;padding:18px;display:grid;gap:8px}
+      .cash-savings-panel .cs-hero span{font-size:12px;color:#d6f0ed;display:flex;align-items:center;gap:8px}
+      .cash-savings-panel .cs-hero strong{font-size:clamp(23px,5vw,34px);line-height:1.25;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+      .cash-savings-panel .cs-hero small{font-size:12px;color:#d6f0ed;line-height:1.5}
+      .cash-savings-panel .cs-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+      .cash-savings-panel .cs-metric{border:1px solid var(--line,#e3e9f1);border-radius:12px;padding:12px;display:grid;gap:5px;align-content:start}
+      .cash-savings-panel .cs-metric svg{width:19px;height:19px}
+      .cash-savings-panel .cs-metric strong{font-size:clamp(15px,3.5vw,21px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;line-height:1.3}
+      .cash-savings-panel .cs-metric span{font-size:12px;line-height:1.4;color:var(--muted,#6f7d92)}
+      .cash-savings-panel .cs-section{border:1px solid var(--line,#e3e9f1);border-radius:12px;padding:14px;display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+      .cash-savings-panel .cs-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);align-items:start;gap:10px;font-size:13px;line-height:1.5}
+      .cash-savings-panel .cs-row span{overflow-wrap:anywhere}
+      .cash-savings-panel .cs-row strong{text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+      .cash-savings-panel .cs-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px}
+      .cash-savings-panel .cs-total{padding-top:11px;border-top:1px solid var(--line,#e3e9f1);font-weight:700}
+      .cash-savings-panel .cs-bar{display:flex;height:10px;border-radius:10px;overflow:hidden;background:#e5eaf0;width:100%}
+      .cash-savings-panel .cs-bar>div{height:100%;flex-shrink:0}
+      .cash-savings-panel .cs-note{background:#f8fafc;color:#52647c;border:1px solid #e3e9f1;border-radius:9px;padding:10px;font-size:12px;line-height:1.55;overflow-wrap:anywhere}
+      .cash-savings-panel .cs-warning{background:#fff8eb;color:#854d0e;border-color:#f1dfbc}
+      .cash-savings-panel .cs-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+      .cash-savings-panel .cs-fields .field{min-width:0;margin:0;grid-template-columns:minmax(0,1fr)}
+      .cash-savings-panel .cs-fields .field>span{font-size:11px;letter-spacing:0;text-transform:none;line-height:1.4}
+      .cash-savings-panel .cs-fields input,.cash-savings-panel .cs-fields select,.cash-savings-panel .cs-fields textarea{display:block;width:100%;max-width:100%;min-width:0;min-height:44px;font-size:16px;padding:10px}
+      .cash-savings-panel .cs-fields input::-webkit-date-and-time-value{text-align:left}
+      .cash-savings-panel .cs-wide{grid-column:1/-1}
+      .cash-savings-panel .cs-action{width:100%;min-height:44px;white-space:normal;font-size:13px;line-height:1.4}
+      .cash-savings-panel .cs-action:disabled{opacity:.55;cursor:not-allowed}
+      .cash-savings-panel .cs-progress-label{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;font-size:13px}
+      .cash-savings-panel .cs-history-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+      .cash-savings-panel .cs-history-head button{min-height:40px}
+      .cash-savings-panel .cs-entry{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);gap:6px 10px;border-bottom:1px solid var(--line,#e3e9f1);padding:11px 0;align-items:start}
+      .cash-savings-panel .cs-entry:last-child{border-bottom:0}
+      .cash-savings-panel .cs-entry strong,.cash-savings-panel .cs-entry span,.cash-savings-panel .cs-entry small{overflow-wrap:anywhere}
+      .cash-savings-panel .cs-entry strong:last-of-type{text-align:right;font-size:14px;font-variant-numeric:tabular-nums}
+      .cash-savings-panel .cs-entry small{grid-column:1/-1;color:var(--muted,#6f7d92);font-size:12px}
+      @media(max-width:600px){.cash-savings-panel{padding:12px;gap:12px}.cash-savings-panel .cs-section{padding:12px}.cash-savings-panel .cs-hero{padding:15px}.cash-savings-panel .cs-fields{grid-template-columns:minmax(0,1fr)}.cash-savings-panel .cs-metric{padding:10px}.cash-savings-panel .cs-row{font-size:12px;gap:7px}}
+      @media(max-width:340px){.cash-savings-panel .cs-grid{grid-template-columns:minmax(0,1fr)}.cash-savings-panel .cs-row{grid-template-columns:minmax(0,1fr)}.cash-savings-panel .cs-row strong{text-align:left}}
+    `}</style>
+    <header><span className="eyebrow">MONEY MANAGEMENT</span><h3 id="cash-savings-heading" className="cs-heading">Cash &amp; Savings</h3><p className="cs-muted">See where your money goes and how much you have saved. All-time recorded cash.</p></header>
+    <div className="cs-hero">
+      <span><WalletCards size={18}/> Estimated available cash</span>
+      <strong>{canCalculate?fmt(available):"Unavailable"}</strong>
+      <small>Money left after project costs, business expenses and savings.</small>
     </div>
-    <div style={{display:"grid",gap:10}}>
-      {breakdown.map(x=><div key={x.label} style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10}}><span><span aria-hidden="true" style={{display:"inline-block",width:10,height:10,borderRadius:10,background:x.color,marginRight:8}}/>{x.label}</span><strong>{canCalculate?fmt(x.value):"Unavailable"}</strong></div>)}
-      {canCalculate&&received>0&&available>=0&&<div aria-label="Recorded cash allocation" style={{display:"flex",height:12,borderRadius:8,overflow:"hidden",background:"#e5eaf0"}}>{breakdown.map(x=><div key={x.label} style={{width:Math.max(0,x.value)/received*100+"%",background:x.color}}/>)}</div>}
-      <small>{!complete?"Some project costs are missing. ":""}This is an estimate from recorded collections, not a bank balance. Savings are internal allocations, not business expenses. Separate documents may overlap; taxes and unrecorded costs are excluded.</small>
-      {canCalculate&&available<0&&<p role="alert">Recorded cash shortfall: {fmt(-available)}. Review costs, payments and savings.</p>}
+    <div className="cs-grid">
+      <div className="cs-metric"><WalletCards color="#0875db"/><span>Payments received</span><strong>{fmt(received)}</strong></div>
+      <div className="cs-metric"><CircleDollarSign color="#8156d6"/><span>Total savings</span><strong>{ready?fmt(balance):"Unavailable"}</strong></div>
     </div>
-    <div style={{borderTop:"1px solid #d5dee7",paddingTop:16,display:"grid",gap:12}}>
-      <h3>Monthly savings target</h3>
-      <div className="field-grid"><Field label="Savings month"><input type="month" value={month} onChange={e=>setMonth(e.target.value)}/></Field><Field label="Target (LKR)"><input type="number" min="0" max="999999999999.99" step="0.01" value={targetDraft} onChange={e=>setTargetDraft(e.target.value)}/></Field></div>
-      <button type="button" className="secondary" disabled={!ready||busy} onClick={()=>void saveTarget()}><Save size={16}/>Save monthly target</button>
-      <div style={{display:"flex",flexWrap:"wrap",justifyContent:"space-between",gap:8}}><strong>{ready?fmt(net):"Unavailable"} net saved</strong><span>{target>0?Math.round(pct)+"% of "+fmt(target):"No target set"}</span></div>
-      <div role="progressbar" aria-label="Monthly savings progress" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} style={{height:10,borderRadius:8,background:"#e5eaf0",overflow:"hidden"}}><div style={{height:"100%",width:pct+"%",background:"#7c3aed"}}/></div>
-      <small>Deposits: {fmt(deposits)} · Withdrawals: {fmt(withdrawals)} · Remaining target: {fmt(Math.max(0,target-net))}</small>
-    </div>
-    <form style={{display:"grid",gap:12}} onSubmit={e=>{e.preventDefault();void submit();}}>
-      <h3>Record savings transfer</h3>
-      <div className="field-grid">
-        <Field label="Transfer type"><select value={kind} onChange={e=>setKind(e.target.value as "deposit"|"withdrawal")}><option value="deposit">Add savings</option><option value="withdrawal">Withdraw savings</option></select></Field>
-        <Field label="Amount (LKR)"><input type="number" min="0.01" max="999999999999.99" step="0.01" required value={amount} onChange={e=>setAmount(e.target.value)}/></Field>
-        <Field label="Date"><input type="date" required max={day} value={date} onChange={e=>setDate(e.target.value)}/></Field>
-        <Field label="Savings account / envelope"><input list="savings-accounts" required maxLength={100} value={account} onChange={e=>setAccount(e.target.value)}/><datalist id="savings-accounts">{Array.from(new Set(["Savings","Cash savings",...accountBalances.map(a=>a[0])])).map(name=><option key={name} value={name}/>)}</datalist></Field>
-        <Field label="Notes (optional)"><textarea maxLength={500} value={notes} onChange={e=>setNotes(e.target.value)}/></Field>
+    <section className="cs-section" aria-label="Cash breakdown">
+      <h3>Where your money goes</h3>
+      <div className="cs-row"><span>Total payments received</span><strong>{fmt(received)}</strong></div>
+      {breakdown.map((x,i)=><div key={x.label} className={"cs-row"+(i===3?" cs-total":"")}><span><i className="cs-dot" aria-hidden="true" style={{background:x.color}}/>{x.label}</span><strong>{(i===0||i===1?i===0||expenseReady:canCalculate)?(i<3&&x.value>0?"− ":"")+fmt(x.value):"Unavailable"}</strong></div>)}
+      {canCalculate&&received>0&&available>=0&&breakdown.every(x=>x.value>=0)&&<div className="cs-bar" aria-label="Cash allocation">{breakdown.map(x=><div key={x.label} style={{width:Math.max(0,x.value)/received*100+"%",background:x.color}}/>)}</div>}
+      {!complete&&<p className="cs-note cs-warning">Some project costs are missing. Your available cash may be lower than shown.</p>}
+      {canCalculate&&available<0&&<p role="alert" className="cs-note cs-warning">Cash shortfall: {fmt(-available)}. Review your records.</p>}
+      <p className="cs-muted">Based on recorded payments, not your actual bank balance. Savings do not reduce profit. Overlapping documents, taxes and unrecorded costs may affect the estimate.</p>
+    </section>
+    <section className="cs-section">
+      <h3>Monthly savings goal</h3>
+      <p className="cs-muted">Choose a month and set the amount you want to save.</p>
+      <div className="cs-fields"><Field label="Month"><input type="month" required value={month} onChange={e=>{if(e.target.value)setMonth(e.target.value);}}/></Field><Field label="Savings goal (LKR)"><input type="number" min="0" max="999999999999.99" step="0.01" value={targetDraft} onChange={e=>setTargetDraft(e.target.value)}/></Field></div>
+      <button type="button" className="secondary cs-action" disabled={!ready||busy} onClick={()=>void saveTarget()}><Save size={16}/>Save goal</button>
+      <div className="cs-progress-label"><strong>{ready?fmt(net):"Unavailable"} saved this month</strong><span>{target>0?Math.round(pct)+"%":"No goal set"}</span></div>
+      <div role="progressbar" aria-label="Monthly savings progress" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} className="cs-bar"><div style={{width:pct+"%",background:"#7c3aed"}}/></div>
+      <div className="cs-row"><span>Added this month</span><strong>{ready?fmt(deposits):"Unavailable"}</strong></div>
+      <div className="cs-row"><span>Withdrawn this month</span><strong>{ready?fmt(withdrawals):"Unavailable"}</strong></div>
+      <div className="cs-row cs-total"><span>Still to save</span><strong>{ready&&target>0?fmt(Math.max(0,target-net)):"—"}</strong></div>
+    </section>
+    <form className="cs-section" onSubmit={e=>{e.preventDefault();void submit();}}>
+      <h3>Add or withdraw savings</h3>
+      <p className="cs-muted">Record money you have already set aside or taken back. This does not transfer money at your bank.</p>
+      <div className="cs-grid" role="group" aria-label="Savings transfer type">
+        <button type="button" className={(kind==="deposit"?"primary":"secondary")+" cs-action"} aria-pressed={kind==="deposit"} onClick={()=>setKind("deposit")}><Plus size={16}/>Add</button>
+        <button type="button" className={(kind==="withdrawal"?"primary":"secondary")+" cs-action"} aria-pressed={kind==="withdrawal"} onClick={()=>setKind("withdrawal")}>Withdraw</button>
       </div>
-      <button type="submit" className="primary" disabled={busy||!ready||!expenseReady}><Save size={16}/>{busy?"Saving…":kind==="deposit"?"Add savings":"Withdraw savings"}</button>
-      {error&&<p role="alert" style={{color:"#b91c1c"}}>{error} <button type="button" className="secondary" disabled={busy} onClick={()=>void load()}>Reload</button></p>}
-      {message&&<p role="status">{message}</p>}
+      <div className="cs-fields">
+        <Field label="Amount (LKR)"><input type="number" inputMode="decimal" min="0.01" max="999999999999.99" step="0.01" required placeholder="e.g. 5000" value={amount} onChange={e=>setAmount(e.target.value)}/></Field>
+        <Field label="Date"><input type="date" required max={day} value={date} onChange={e=>setDate(e.target.value)}/></Field>
+        <Field label="Savings account / name"><input list="savings-accounts" required maxLength={100} value={account} onChange={e=>setAccount(e.target.value)}/><datalist id="savings-accounts">{Array.from(new Set(["Savings","Cash savings",...accountBalances.map(a=>a[0])])).map(name=><option key={name} value={name}/>)}</datalist></Field>
+        <Field label="Notes (optional)"><textarea maxLength={500} placeholder="e.g. December savings" value={notes} onChange={e=>setNotes(e.target.value)}/></Field>
+      </div>
+      <button type="submit" className="primary cs-action" disabled={busy||!ready||!expenseReady}><Save size={16}/>{busy?"Saving…":kind==="deposit"?"Save deposit":"Save withdrawal"}</button>
+      {error&&<div role="alert" className="cs-note cs-warning">{error} <button type="button" className="secondary" disabled={busy} onClick={()=>void load()}>Reload</button></div>}
+      {message&&<p role="status" className="cs-note">{message}</p>}
     </form>
-    <div><h3>Recorded savings by account</h3>{accountBalances.map(([name,value])=><div key={name} style={{display:"flex",justifyContent:"space-between",gap:8,padding:"8px 0"}}><span>{name}</span><strong>{fmt(value)}</strong></div>)}{!accountBalances.length&&<p>{ready?"No savings yet.":"Loading savings…"}</p>}</div>
-    <div><div style={{display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:8}}><h3>Savings history · {month}</h3><button className="secondary" type="button" disabled={!ready||!month} onClick={exportSavings}><Download size={16}/>CSV</button></div>
-      <div style={{overflowX:"auto"}}><table style={{width:"100%",minWidth:440,textAlign:"left"}}><thead><tr><th>Date</th><th>Account</th><th>Transfer</th><th>Amount</th><th>Notes</th></tr></thead><tbody>{selected.map(e=><tr key={e.id}><td>{e.transaction_date}</td><td>{e.account}</td><td>{e.kind}</td><td>{fmt(signed(e))}</td><td style={{overflowWrap:"anywhere"}}>{e.notes}</td></tr>)}{!selected.length&&<tr><td colSpan={5}>{ready?"No transfers this month.":"Loading savings…"}</td></tr>}</tbody></table></div><small>History is append-only. Correct a mistake with an opposite transfer and a note.</small>
-    </div>
-  </div>;
+    <section className="cs-section"><h3>Savings by account</h3>{accountBalances.map(([name,value])=><div key={name} className="cs-row"><span>{name}</span><strong>{fmt(value)}</strong></div>)}{!accountBalances.length&&<p className="cs-muted">{ready?"No savings recorded yet.":"Loading savings…"}</p>}</section>
+    <section className="cs-section">
+      <div className="cs-history-head"><h3>History · {month}</h3><button className="secondary" type="button" disabled={!ready||!month} onClick={exportSavings}><Download size={16}/>CSV</button></div>
+      {selected.map(e=><div key={e.id} className="cs-entry"><div><strong style={{display:"block",fontSize:13}}>{e.kind==="deposit"?"Added savings":"Withdrew savings"}</strong><span className="cs-muted">{e.account} · {e.transaction_date}</span></div><strong style={{color:e.kind==="deposit"?"#16804b":"#b45309"}}>{e.kind==="deposit"?"+ ":"− "}{fmt(e.amount)}</strong>{e.notes&&<small>{e.notes}</small>}</div>)}
+      {!selected.length&&<p className="cs-muted">{ready?"No transfers in this month.":"Loading savings…"}</p>}
+      <p className="cs-muted">History is permanent. Correct a mistake by recording the opposite transfer with a note.</p>
+    </section>
+  </section>;
 }
