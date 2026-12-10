@@ -22,7 +22,71 @@ import {
 type DocType = "Quotation" | "Advance Payment Invoice" | "Full Payment Invoice" | "Payment Receipt";
 type Status = "Pending" | "Partially Paid" | "Paid" | "Unpaid" | "Overdue";
 type QuotationStage = "Draft" | "Sent" | "Accepted" | "Declined";
-type Item = { id: number; name: string; description: string; qty: number; price: number; free?: boolean };
+type Item = { id: number; name: string; description: string; qty: number; price: number; free?: boolean; discount?: boolean };
+type PastedQuote={title:string;description:string;features:string[];benefits:string[];storage:string[];conditions:string[];paymentTerms:string[];originalPrice:number;quantity:number;discount:number;discountName:string;expectedTotal:number;advancePct:number;issueDate:string;customerName:string;phone:string;email:string;website:string;itemName:string};
+function parsePastedQuote(raw:string):PastedQuote{
+  if(raw.length>50000)throw Error("Paste a quotation shorter than 50,000 characters.");
+  const lines=raw.split(/\r?\n/).map(line=>line.replace(/\*\*|__/g,"").replace(/^\s*(?:[-*•]\s+|\d+[.)]\s+|#{1,6}\s+)/,"").trim()).filter(Boolean);
+  const field=(label:string)=>lines.find(line=>line.toLowerCase().startsWith(label.toLowerCase()+":"))?.slice(label.length+1).trim()||"";
+  const section=(heading:string)=>{
+    const headings=["Project Description","Proposed System Features","System Features","Features","Free Benefits","Benefits","Cloud Storage Policy","Pricing","Payment Terms","Terms & Conditions","Terms and Conditions","Quotation Generation Instructions"];
+    const i=lines.findIndex(line=>line.toLowerCase()===heading.toLowerCase()+":"||line.toLowerCase()===heading.toLowerCase());
+    if(i<0)return [];
+    const result:string[]=[];
+    for(let j=i+1;j<lines.length;j++){
+      if(headings.some(h=>lines[j].toLowerCase()===h.toLowerCase()+":"||lines[j].toLowerCase()===h.toLowerCase())||/^Final payable quotation amount\b/i.test(lines[j]))break;
+      result.push(lines[j]);
+    }
+    return result;
+  };
+  const firstSection=(...names:string[])=>names.map(section).find(x=>x.length)||[];
+  const amount=(label:string,value:string,required=true)=>{
+    if(!value){if(required)throw Error("Missing "+label+".");return 0;}
+    const cleaned=value.replace(/^(?:LKR|Rs\.?)\s*/i,"").replace(/,/g,"").trim();
+    if(!/^\d+(?:\.\d{1,2})?$/.test(cleaned)||!Number.isFinite(Number(cleaned))||Number(cleaned)>999999999999.99)throw Error("Invalid "+label+".");
+    return Number(cleaned);
+  };
+  const cents=(n:number)=>Math.round(n*100);
+  const title=field("Quotation Title")||field("Title")||field("Item");
+  const itemName=field("Item")||title;
+  if(!title||!itemName)throw Error("Quotation Title or Item is required.");
+  const originalPrice=amount("Original Unit Price",field("Original Unit Price")||field("Unit Price"));
+  const quantity=amount("Quantity",field("Quantity")||"1");
+  if(!Number.isInteger(quantity)||quantity<=0||quantity>10000)throw Error("Quantity must be a positive whole number.");
+  const discount=amount("Fixed Discount Amount",field("Fixed Discount Amount")||field("Discount Amount"),false);
+  const expectedTotal=amount("Final Total",field("Final Total")||field("Total"));
+  const gross=originalPrice*quantity;
+  if(expectedTotal<=0||discount>gross||cents(gross)-cents(discount)!==cents(expectedTotal))throw Error("Original price × quantity − discount must equal Final Total exactly.");
+  const finalInstruction=lines.find(l=>/^Final payable quotation amount must be exactly /i.test(l));
+  if(finalInstruction&&cents(amount("Final payable quotation amount",finalInstruction.replace(/^Final payable quotation amount must be exactly /i,"").replace(/\.+$/,"")))!==cents(expectedTotal))throw Error("Final payable amount conflicts with Final Total.");
+  const savingsText=field("Customer Savings");
+  if(savingsText){const n=Number(savingsText.replace(/%$/,""));if(!Number.isFinite(n)||Math.abs(n-discount/gross*100)>0.011)throw Error("Customer savings percentage does not match the discount.");}
+  const received=amount("Received Payment",field("Received Payment"),false);
+  if(received!==0)throw Error("Paste Import creates unpaid quotations only. Record actual payments separately.");
+  const payStatus=field("Payment Status");
+  if(payStatus&&!/^(unpaid|pending)$/i.test(payStatus))throw Error("Paste Import requires an unpaid quotation.");
+  const advanceLine=lines.find(l=>/^Required Advance Payment\s*\(/i.test(l)||/^Advance Payment\s*\(/i.test(l));
+  const advanceMatch=advanceLine?.match(/\((\d+(?:\.\d+)?)%\)\s*:\s*(.+)$/);
+  if(!advanceMatch)throw Error("Include Required Advance Payment (percentage%): LKR amount.");
+  const advancePct=Number(advanceMatch[1]);
+  if(advancePct<0||advancePct>100||cents(amount("Advance Payment",advanceMatch[2]))!==cents(expectedTotal*advancePct/100))throw Error("Advance amount does not match the advance percentage.");
+  const remainingLine=lines.find(l=>/^Remaining Payment\s*\(/i.test(l));
+  const remainingMatch=remainingLine?.match(/\((\d+(?:\.\d+)?)%\)\s*:\s*(.+)$/);
+  if(remainingLine&&(!remainingMatch||Math.abs(Number(remainingMatch[1])+advancePct-100)>0.0001||cents(amount("Remaining Payment",remainingMatch[2]))!==cents(expectedTotal*(100-advancePct)/100)))throw Error("Remaining payment does not match the final total.");
+  const outstanding=field("Current Outstanding Balance");
+  if(outstanding&&cents(amount("Current Outstanding Balance",outstanding))!==cents(expectedTotal))throw Error("Outstanding balance must equal the unpaid total.");
+  const dateText=field("Quotation Date")||field("Issue Date");
+  let issueDate="";
+  if(dateText){
+    const iso=dateText.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const long=dateText.match(/^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/);
+    if(iso)issueDate=dateText;
+    else if(long){const months=["january","february","march","april","may","june","july","august","september","october","november","december"];const m=months.indexOf(long[2].toLowerCase());if(m>=0)issueDate=long[3]+"-"+String(m+1).padStart(2,"0")+"-"+long[1].padStart(2,"0");}
+    if(!issueDate||!Number.isFinite(Date.parse(issueDate))||new Date(issueDate).toISOString().slice(0,10)!==issueDate)throw Error("Use a valid quotation date (YYYY-MM-DD or 10 December 2026).");
+  }else issueDate=new Date(Date.now()+5.5*3600000).toISOString().slice(0,10);
+  return {title,itemName,description:field("Project Description")||section("Project Description").join("\n"),features:firstSection("Proposed System Features","System Features","Features"),benefits:firstSection("Free Benefits","Benefits"),storage:section("Cloud Storage Policy"),conditions:firstSection("Terms & Conditions","Terms and Conditions"),paymentTerms:section("Payment Terms"),originalPrice,quantity,discount,discountName:field("Discount Name")||"Discount",expectedTotal,advancePct,issueDate,customerName:field("Customer Name")||field("Customer / Company")||field("Customer")||field("Company Name"),phone:field("Customer Phone")||field("Phone / WhatsApp"),email:field("Customer Email"),website:field("Customer Website")};
+}
+
 type DocumentRecord = { id: string; customer: string; type: DocType; total: number; paid: number; status: Status; date: string; snapshot?: any; deletedAt?: string | null };
 type CustomerRecord = { id: string; name: string; businessName: string; phone: string; email: string; website: string; address: string; notes: string; updatedAt?: string };
 
@@ -91,6 +155,10 @@ export default function BillingApp() {
     { id: 2, name: "Web Hosting (1 Year) - INCLUDED", description: "1 year web hosting included at no additional charge", qty: 1, price: 0, free: true },
     { id: 3, name: "SEO Services (3 Months) - INCLUDED", description: "3 months SEO services included at no additional charge", qty: 1, price: 0, free: true },
   ]);
+  const [pastedText,setPastedText]=useState("");
+  const [pasteOpen,setPasteOpen]=useState(false);
+  const [pasteError,setPasteError]=useState("");
+  const [pastedQuote,setPastedQuote]=useState<PastedQuote|null>(null);
   const [saving, setSaving] = useState(false);
   const [smsLanguage, setSmsLanguage] = useState<"english"|"sinhala"|"singlish">("english");
   const [toast, setToast] = useState("");
@@ -113,8 +181,22 @@ export default function BillingApp() {
   const nextSequence=Math.max(0,...[...docs,...deletedDocs].map(d=>{const match=d.id.match(new RegExp("^HA-[A-Z]+-"+year+"-([0-9]+)$"));return match?Number(match[1]):0;}))+1;
   const nextNumber = `${type === "Quotation" ? "HA-QTN" : type === "Payment Receipt" ? "HA-RCP" : type === "Full Payment Invoice" ? "HA-INV" : "HA-ADV"}-${year}-${String(nextSequence).padStart(3,"0")}`;
   const effectiveNumber = editingId || customNumber.trim() || nextNumber;
-  const newDocument=()=>{setEditingId("");setCustomNumber("");setCustomer("");setWebsite("");setEmail("");setPhone("");setPaid(0);setStatus("Pending");setIssueDate(new Date(Date.now()+5.5*3600000).toISOString().slice(0,10));setDueDate("");setItems([{id:Date.now(),name:"",description:"",qty:1,price:0}]);setInstallationDetails("");setSerialDetails("");setSoftwareDetails("");setWarrantyDetails("");setAiContext(null);setActive("create");};
+  const newDocument=()=>{setPastedQuote(null);setEditingId("");setCustomNumber("");setCustomer("");setWebsite("");setEmail("");setPhone("");setPaid(0);setStatus("Pending");setIssueDate(new Date(Date.now()+5.5*3600000).toISOString().slice(0,10));setDueDate("");setItems([{id:Date.now(),name:"",description:"",qty:1,price:0}]);setInstallationDetails("");setSerialDetails("");setSoftwareDetails("");setWarrantyDetails("");setAiContext(null);setActive("create");};
 
+  const importQuotation=()=>{
+    setPasteError("");
+    try{
+      const q=parsePastedQuote(pastedText);
+      if(editingId&&!window.confirm("Start a new quotation? Any unsaved edits to the current document will be discarded."))return;
+      const matching=q.customerName?customers.filter(c=>[c.name,c.businessName].some(n=>n?.trim().toLowerCase()===q.customerName.toLowerCase())):[];
+      newDocument();setPastedQuote(q);setType("Quotation");setStatus("Unpaid");setIssueDate(q.issueDate);setAdvancePct(q.advancePct);setPaid(0);
+      setItems([{id:Date.now(),name:q.itemName,description:"Full scope and benefits are included in the attached quotation pages.",qty:q.quantity,price:q.originalPrice},...(q.discount?[{id:Date.now()+1,name:q.discountName,description:"Fixed discount",qty:1,price:-q.discount,discount:true}]:[])]);
+      setNotes("See the attached quotation pages for detailed scope and payment terms.");
+      if(matching.length===1){const c=matching[0];setCustomer(c.name||c.businessName);setPhone(c.phone||"");setEmail(c.email||"");setWebsite(c.website||"");}
+      else{setCustomer(q.customerName);setPhone(q.phone);setEmail(q.email);setWebsite(q.website);}
+      setPasteOpen(false);notify("Quotation prepared. Select or enter the customer, review and save.");
+    }catch(e){setPasteError(e instanceof Error?e.message:"Could not parse quotation");}
+  };
   const notify = (message: string) => { setToast(message); setTimeout(() => setToast(""), 2600); };
   const loadCloudDocuments = async (currentUser: User) => {
     const { data: settingsRow } = await supabase.from("business_settings").select("settings").maybeSingle();
@@ -243,17 +325,19 @@ export default function BillingApp() {
     if(!user||!cloudReady){notify("Cloud connection required before saving");return false;}
     if(saveLock.current)return false;
     if(!customer.trim()){notify("Enter customer name");return false;}
+    if(pastedQuote&&Math.round(total*100)!==Math.round(pastedQuote.expectedTotal*100)){notify("Quotation total changed; re-import the corrected pricing before saving");return false;}
+    if(pastedQuote&&!editingId&&(type!=="Quotation"||paid!==0||!["Pending","Unpaid"].includes(status))){notify("Imported quotations must be saved unpaid; record payments separately");return false;}
     saveLock.current=true;setSaving(true);
     try{
       const paidForDocument=type==="Payment Receipt"?total:paid;
       const effectiveStatus:Status=type==="Payment Receipt"||(paidForDocument>=total&&total>0)?"Paid":paidForDocument>0?"Partially Paid":status;
-      const snapshot={...(editingId?docs.find(d=>d.id===editingId)?.snapshot||{}:{}),customer,website,email,phone,type,status:effectiveStatus,issueDate,dueDate,paid:paidForDocument,advancePct,notes,items,installationDetails,serialDetails,softwareDetails,warrantyDetails,businessName,businessWebsite,businessPhone,businessEmail,signerName,signerTitle,brandMessage,terms};
+      const snapshot={...(editingId?docs.find(d=>d.id===editingId)?.snapshot||{}:{}),customer,website,email,phone,type,status:effectiveStatus,issueDate,dueDate,paid:paidForDocument,advancePct,notes,items,installationDetails,serialDetails,softwareDetails,warrantyDetails,businessName,businessWebsite,businessPhone,businessEmail,signerName,signerTitle,brandMessage,terms,pastedQuote};
       const payload={customer_name:customer,document_type:type,total,paid:paidForDocument,status:effectiveStatus,issue_date:issueDate,snapshot};
       const result=editingId?await supabase.from("documents").update(payload).eq("user_id",user.id).eq("document_number",editingId).is("deleted_at",null).select("document_number").single():await supabase.from("documents").insert({...payload,user_id:user.id,document_number:effectiveNumber}).select("document_number").single();
       if(result.error){notify(result.error.code==="23505"?"Number already used. Refresh and choose a new number; existing invoice is safe.":result.error.message||"Cloud save failed");return false;}
       const record:DocumentRecord={id:effectiveNumber,customer,type,total,paid:paidForDocument,status:effectiveStatus,date:issueDate,snapshot};
       setDocs(current=>[record,...current.filter(d=>d.id!==record.id)]);setEditingId(record.id);setCustomNumber(record.id);
-      if(customer.trim()){
+      if(customer.trim()&&(!pastedQuote||!customers.some(c=>c.name.trim().toLowerCase()===customer.trim().toLowerCase()||c.businessName?.trim().toLowerCase()===customer.trim().toLowerCase()))){
         const { data: savedCustomer } = await supabase.from("customers").upsert({
           user_id: user.id,
           name: customer.trim(),
@@ -375,6 +459,7 @@ export default function BillingApp() {
 
   const editDocument = (document: DocumentRecord) => {
     const s = document.snapshot || {};
+    setPastedQuote(s.pastedQuote||null);
     setCustomer(s.customer || document.customer);
     setWebsite(s.website || "");
     setEmail(s.email || "");
@@ -441,6 +526,8 @@ export default function BillingApp() {
       });
       const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true, putOnlyUsedFonts: true });
       pdf.addImage(canvas.toDataURL("image/jpeg", 0.96), "JPEG", 0, 0, 210, 297, undefined, "FAST");
+      const scopeRaw=element.querySelector<HTMLElement>("[data-quotation-scope]")?.dataset.quotationScope;
+      if(scopeRaw)await appendQuotationScope(pdf,html2canvas,JSON.parse(scopeRaw) as PastedQuote,filenameNumber,element.querySelector<HTMLImageElement>(".inv-hero img")?.src||"/logo.webp");
       if (mode === "save") { pdf.save(`${filenameNumber}-${filenameCustomer.replace(/\s+/g, "-")}-A4.pdf`); notify("Exact A4 PDF downloaded"); }
       else result = pdf.output("datauristring").split(",")[1] || null;
     } catch {
@@ -476,7 +563,7 @@ export default function BillingApp() {
       link.download = `${effectiveNumber}-${customer.replace(/\s+/g, "-")}-Photoshop.png`;
       link.href = canvas.toDataURL("image/png");
       link.click();
-      notify("High-resolution Photoshop PNG downloaded");
+      notify(pastedQuote?"Quotation summary PNG downloaded. Full scope is included in the PDF.":"High-resolution Photoshop PNG downloaded");
     } finally { setSaving(false); }
   };
 
@@ -521,16 +608,17 @@ export default function BillingApp() {
           notify("Project cost saved");return true;
         }}/>}
         {active === "create" && <section className="page create-page">
+          <div className="panel" style={{display:"grid",gap:12,marginBottom:16,minWidth:0}}><div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}><div><span className="eyebrow">SMART QUOTATION IMPORT</span><h3 style={{margin:"5px 0"}}>Paste quotation instructions</h3><small>Paste a ChatGPT quotation with labelled pricing, scope and payment terms. No AI credits required.</small></div><button className="primary" onClick={()=>setPasteOpen(v=>!v)}><FilePlus2 size={17}/>{pasteOpen?"Close":"Paste & create"}</button></div>{pasteOpen&&<><textarea aria-label="Quotation instructions" value={pastedText} onChange={e=>{setPastedText(e.target.value);setPasteError("");}} rows={12} maxLength={50000} placeholder={"Quotation Title: ...\nQuotation Date: ...\nPricing:\nItem: ...\nQuantity: 1\nOriginal Unit Price: LKR ...\nFixed Discount Amount: LKR ...\nFinal Total: LKR ...\nPayment Terms:\nRequired Advance Payment (50%): LKR ..."} style={{width:"100%",resize:"vertical",minHeight:200}}/>{pasteError&&<p role="alert" style={{color:"#b91c1c"}}>{pasteError}</p>}<button className="primary" disabled={!pastedText.trim()||saving} onClick={importQuotation}><Check size={16}/>Create quotation draft</button></>}{pastedQuote&&<div style={{padding:12,borderRadius:10,border:"1px solid var(--line)",display:"grid",gap:6}}><strong>{pastedQuote.title}</strong><span>{pastedQuote.features.length} features · {pastedQuote.benefits.length} benefits · Final LKR {pastedQuote.expectedTotal.toLocaleString("en-LK",{minimumFractionDigits:2,maximumFractionDigits:2})}</span><small>{customer.trim()?"Review the draft before saving.":"Select an existing customer or enter the customer name below. Saving requires a customer."}</small></div>}</div>
           <div className="sms-sendbar"><div><MessageSquareText/><span><strong>Customer SMS</strong><small>Save and send a secure document link through Text.lk</small></span></div><select value={smsLanguage} onChange={e=>setSmsLanguage(e.target.value as typeof smsLanguage)}><option value="english">English</option><option value="sinhala">සිංහල</option><option value="singlish">Singlish</option></select><button className="secondary" onClick={saveAndSendSms} disabled={saving||!phone}><Send size={17}/>{saving?"Sending…":"Send SMS"}</button></div>
           <div className="studio-toolbar"><div><span className="eyebrow">LIVE DOCUMENT BUILDER</span><h2>Create a polished document</h2></div><div>{aiContext&&<button className="primary" onClick={approveAndSend} disabled={saving}><Check size={17}/>Approve &amp; send via WhatsApp</button>}<button className="secondary" disabled={saving||!cloudReady} onClick={saveDocument}><Save size={17}/>Save</button><button className="primary" onClick={downloadPdf} disabled={saving}><Download size={17}/>{saving ? "Generating..." : "Download A4 PDF"}</button><button className="secondary" onClick={downloadPng} disabled={saving}><Download size={17}/>PNG</button></div></div>{aiContext&&<div className="export-note ai-note"><strong>AI quotation for {aiContext.phone}.</strong> Review every field before approving.{aiContext.warnings.map((w,i)=><span key={i}> ⚠ {w}</span>)} <button className="link-btn" onClick={()=>setAiContext(null)}>Dismiss</button></div>}<div className="export-note"><strong>A4 PDF:</strong> direct mobile download in standard 210 × 297 mm invoice size. <strong>PNG:</strong> optional high-resolution image export.</div>
           <div className="builder-layout"><div className="form-panel">
             <FormSection title="Document details"><div className="field-grid"><Field label="Document type"><select value={type} onChange={e=>setType(e.target.value as DocType)}><option>Quotation</option><option>Advance Payment Invoice</option><option>Full Payment Invoice</option><option>Payment Receipt</option></select></Field><Field label="Payment status"><select value={status} onChange={e=>setStatus(e.target.value as Status)}><option>Pending</option><option>Partially Paid</option><option>Paid</option><option>Unpaid</option><option>Overdue</option></select></Field><Field label="Issue date"><input type="date" value={issueDate} onChange={e=>setIssueDate(e.target.value)}/></Field><Field label="Due date"><input type="date" value={dueDate} onChange={e=>setDueDate(e.target.value)}/></Field><Field label="Custom document number"><input value={customNumber} readOnly={!!editingId} onChange={e=>setCustomNumber(e.target.value)} placeholder={nextNumber}/></Field></div></FormSection>
             <FormSection title="PDF branding & company"><div className="field-grid"><Field label="Business name"><input value={businessName} onChange={e=>setBusinessName(e.target.value)}/></Field><Field label="Website"><input value={businessWebsite} onChange={e=>setBusinessWebsite(e.target.value)}/></Field><Field label="Phone"><input value={businessPhone} onChange={e=>setBusinessPhone(e.target.value)}/></Field><Field label="Email"><input value={businessEmail} onChange={e=>setBusinessEmail(e.target.value)}/></Field><Field label="Signer name"><input value={signerName} onChange={e=>setSignerName(e.target.value)}/></Field><Field label="Signer title"><input value={signerTitle} onChange={e=>setSignerTitle(e.target.value)}/></Field></div><Field label="Header message"><textarea value={brandMessage} onChange={e=>setBrandMessage(e.target.value)}/></Field><Field label="Terms & conditions - one item per line"><textarea value={terms} onChange={e=>setTerms(e.target.value)}/></Field><div className="signature-upload"><label><span>PDF LOGO</span><input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>handleLogo(e.target.files?.[0])}/></label>{customLogo&&<div><img src={customLogo} alt="Uploaded logo"/><button type="button" onClick={()=>{setCustomLogo("");localStorage.removeItem("harsh-apex-custom-logo")}}>Use default</button></div>}</div></FormSection>
-            <FormSection title="Customer"><div className="field-grid"><Field label="Customer / Company"><input value={customer} onChange={e=>setCustomer(e.target.value)}/></Field><Field label="Website"><input value={website} onChange={e=>setWebsite(e.target.value)}/></Field><Field label="Phone / WhatsApp"><input value={phone} onChange={e=>setPhone(e.target.value)} placeholder="077 066 3154"/></Field><Field label="Email"><input value={email} onChange={e=>setEmail(e.target.value)} placeholder="client@email.com"/></Field></div></FormSection>
-            <FormSection title="Services & items"><div className="item-editor">{items.map((item,index)=><div className="edit-item" key={item.id}><span className="item-no">{index+1}</span><div><input value={item.name} onChange={e=>updateItem(item.id,"name",e.target.value)}/><input className="muted-input" value={item.description} onChange={e=>updateItem(item.id,"description",e.target.value)} placeholder="Short description"/></div><input className="qty-input" type="number" min="1" value={item.qty} onChange={e=>updateItem(item.id,"qty",Number(e.target.value))}/><input className="price-input" type="number" min="0" value={item.price} onChange={e=>updateItem(item.id,"price",Number(e.target.value))}/><button onClick={()=>setItems(items.filter(i=>i.id!==item.id))}><Trash2 size={17}/></button></div>)}<button className="add-line" onClick={addItem}><Plus size={16}/>Add line item</button></div></FormSection>
+            <FormSection title="Customer">{pastedQuote&&<Field label="Use existing customer"><select value="" onChange={e=>{const c=customers.find(x=>x.id===e.target.value);if(c){setCustomer(c.name||c.businessName);setPhone(c.phone||"");setEmail(c.email||"");setWebsite(c.website||"");}}}><option value="">Select a saved customer…</option>{customers.map(c=><option key={c.id} value={c.id}>{c.name}{c.businessName&&c.businessName!==c.name?" · "+c.businessName:""}</option>)}</select></Field>}<div className="field-grid"><Field label="Customer / Company"><input value={customer} onChange={e=>setCustomer(e.target.value)}/></Field><Field label="Website"><input value={website} onChange={e=>setWebsite(e.target.value)}/></Field><Field label="Phone / WhatsApp"><input value={phone} onChange={e=>setPhone(e.target.value)} placeholder="077 066 3154"/></Field><Field label="Email"><input value={email} onChange={e=>setEmail(e.target.value)} placeholder="client@email.com"/></Field></div></FormSection>
+            <FormSection title="Services & items"><div className="item-editor">{items.map((item,index)=><div className="edit-item" key={item.id}><span className="item-no">{index+1}</span><div><input value={item.name} onChange={e=>updateItem(item.id,"name",e.target.value)}/><input className="muted-input" value={item.description} onChange={e=>updateItem(item.id,"description",e.target.value)} placeholder="Short description"/></div><input className="qty-input" type="number" min="1" value={item.qty} onChange={e=>updateItem(item.id,"qty",Number(e.target.value))}/><input className="price-input" type="number" min={item.discount?undefined:0} readOnly={!!item.discount} value={item.price} onChange={e=>updateItem(item.id,"price",Number(e.target.value))}/><button onClick={()=>setItems(items.filter(i=>i.id!==item.id))}><Trash2 size={17}/></button></div>)}<button className="add-line" onClick={addItem}><Plus size={16}/>Add line item</button></div></FormSection>
             <FormSection title="Additional details"><div className="field-grid"><Field label="Installation details"><textarea value={installationDetails} onChange={e=>setInstallationDetails(e.target.value)} placeholder="Setup, installation location, requirements..."/></Field><Field label="Serial / License details"><textarea value={serialDetails} onChange={e=>setSerialDetails(e.target.value)} placeholder="Serial numbers or license information..."/></Field><Field label="Software details"><textarea value={softwareDetails} onChange={e=>setSoftwareDetails(e.target.value)} placeholder="Software, modules, versions and access..."/></Field><Field label="Warranty / Delivery"><textarea value={warrantyDetails} onChange={e=>setWarrantyDetails(e.target.value)} placeholder="Warranty period and delivery terms..."/></Field></div></FormSection>
             <FormSection title="Payment"><div className="field-grid"><Field label="Advance percentage"><input type="number" value={advancePct} onChange={e=>setAdvancePct(Number(e.target.value))}/></Field><Field label="Amount paid (LKR)"><input type="number" value={paid} onChange={e=>setPaid(Number(e.target.value))}/></Field></div><Field label="Notes"><textarea value={notes} onChange={e=>setNotes(e.target.value)}/></Field><div className="signature-upload"><label><span>YOUR SIGNATURE</span><input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>handleSignature(e.target.files?.[0])}/></label>{signature&&<div><img src={signature} alt="Uploaded signature"/><button type="button" onClick={()=>{setSignature("");localStorage.removeItem("harsh-apex-signature")}}>Remove</button></div>}</div></FormSection>
-          </div><div className="preview-wrap"><span className="preview-label">LIVE A4 PREVIEW</span><InvoicePreview ref={invoiceRef} data={{customer,website,email,phone,type,status,issueDate,dueDate,items,total,paid,advance,advancePct,due,nextNumber:effectiveNumber,notes,signature,installationDetails,serialDetails,softwareDetails,warrantyDetails,businessName,businessWebsite,businessPhone,businessEmail,bankName,bankBranch,bankAccountName,bankAccountNumber,signerName,signerTitle,brandMessage,terms,customLogo}}/></div></div>
+          </div><div className="preview-wrap"><span className="preview-label">LIVE A4 PREVIEW</span><InvoicePreview ref={invoiceRef} data={{customer,website,email,phone,type,status,issueDate,dueDate,items,total,paid,advance,advancePct,due,nextNumber:effectiveNumber,notes,signature,installationDetails,serialDetails,softwareDetails,warrantyDetails,businessName,businessWebsite,businessPhone,businessEmail,bankName,bankBranch,bankAccountName,bankAccountNumber,signerName,signerTitle,brandMessage,terms,customLogo,pastedQuote}}/>{pastedQuote&&<div style={{marginTop:16,background:"#fff",color:"#13233f",padding:20,borderRadius:12,overflowWrap:"anywhere"}}><h3>Quotation continuation pages</h3>{quoteScopeSections(pastedQuote).map(([heading,entries])=><section key={heading} style={{marginTop:14}}><h4 style={{color:"#0b668a"}}>{heading}</h4>{entries.map((entry,i)=><p key={i} style={{fontSize:13,lineHeight:1.6,whiteSpace:"pre-wrap"}}>{entry}</p>)}</section>)}</div>}</div></div>
         </section>}
 
         {active === "documents" && <section className="page"><div className="panel"><PanelTitle title="All documents" sub="Select a type and payment status, save it, then share by WhatsApp, PDF or SMS"/><div className="search"><Search size={18}/><input placeholder="Search documents..."/></div><DocumentTable docs={docs} onSave={updateSavedDocument} onEdit={editDocument} onDelete={deleteDocument} onThank={sendThankYouSms} onWhatsApp={shareQuotationWhatsApp} onDownload={downloadSavedDocument} onSms={sendSavedDocumentSms}/></div></section>}
@@ -541,7 +629,7 @@ export default function BillingApp() {
         {active === "ai-agent" && <AIAgentModule user={user}/>} 
         {active === "analysis" && <ConversationAnalysis onOpenDocument={(q: QuotePayload) => {
           // Load ONLY this customer's data and reset everything left over from the previous document.
-          setCustomer(q.customer); setPhone(q.phone); setEmail(q.email); setWebsite(q.website); setType(q.type); setStatus("Pending"); setCustomNumber("");
+          newDocument();setCustomer(q.customer); setPhone(q.phone); setEmail(q.email); setWebsite(q.website); setType(q.type); setStatus("Pending"); setCustomNumber("");
           setInstallationDetails(""); setSerialDetails(""); setSoftwareDetails(""); setWarrantyDetails(q.deliveryTimeline);
           setItems(q.items.map((i, n) => ({ id: Date.now() + n, name: i.name, description: i.description, qty: i.qty, price: i.price, free: i.free === true })));
           setNotes(q.notes || "Thank you for choosing Harsh Apex Digital Solutions."); setAdvancePct(q.advancePct); setPaid(q.verifiedPaid);
@@ -626,16 +714,18 @@ function EmptyPage({icon:Icon,title,text,action}:{icon:any,title:string,text:str
 import { forwardRef } from "react";
 const InvoicePreview = forwardRef<HTMLDivElement,{data:any}>(({data},ref)=>{
   const title = data.type.toUpperCase();
-  const paidInFull = data.type==="Payment Receipt"||data.status==="Paid"||Number(data.paid)>=Number(data.total);
+  const paidInFull = data.type==="Payment Receipt"||data.status==="Paid"||(Number(data.total)>0&&Number(data.paid)>=Number(data.total));
+  const money=(value:number)=>new Intl.NumberFormat("en-LK",{minimumFractionDigits:data.pastedQuote?2:0,maximumFractionDigits:data.pastedQuote?2:0}).format(value||0);
   const displayPaid = paidInFull ? Number(data.total) : Number(data.paid);
   const displayDue = paidInFull ? 0 : Number(data.due);
   return <div className="invoice" ref={ref}>
     {paidInFull&&<div className="paid-watermark" aria-label="Paid in full"><span>PAID</span><small>PAYMENT RECEIVED</small></div>}
+    {data.pastedQuote&&<span hidden data-quotation-scope={JSON.stringify(data.pastedQuote)}/>}
     <div className="inv-hero"><img src={data.customLogo||"/logo.webp"}/><div className="inv-message">{data.brandMessage}</div><div className="inv-art"><i/><b/></div></div>
-    <div className="inv-head"><div><h1>{title}</h1><p>#{data.nextNumber}</p></div><dl><dt>Issue Date</dt><dd>{data.issueDate}</dd><dt>Invoice Type</dt><dd>{data.type}</dd><dt>Payment Status</dt><dd>{paidInFull?"Paid":data.status}</dd>{data.dueDate&&<><dt>Due Date</dt><dd>{data.dueDate}</dd></>}</dl></div>
+    <div className="inv-head"><div><h1>{title}</h1><p>#{data.nextNumber}</p>{data.pastedQuote&&<p style={{fontWeight:700,color:"#0b668a",maxWidth:370}}>{data.pastedQuote.title}</p>}</div><dl><dt>Issue Date</dt><dd>{data.issueDate}</dd><dt>Invoice Type</dt><dd>{data.type}</dd><dt>Payment Status</dt><dd>{paidInFull?"Paid":data.status}</dd>{data.dueDate&&<><dt>Due Date</dt><dd>{data.dueDate}</dd></>}</dl></div>
     <div className="inv-parties"><div><span>PREPARED FOR</span><strong>{data.customer||"Customer name"}</strong><p>{data.website}</p><p>{data.phone}</p></div><div><span>FROM</span><strong>{data.businessName}</strong><p>{data.businessWebsite}</p><p>{data.businessPhone}</p></div></div>
-    <div className="inv-table"><div className="inv-row inv-th"><span>#</span><span>DESCRIPTION</span><span>QTY</span><span>UNIT PRICE</span><span>AMOUNT</span></div>{data.items.map((item:Item,index:number)=><div className="inv-row" key={item.id}><span>{index+1}</span><span><strong>{item.name}</strong><small>{item.description}</small></span><span>{item.qty}</span><span>{item.price===0&&item.free!==false?"FREE":money(item.price)}</span><span>{item.price===0&&item.free!==false?"FREE":money(item.qty*item.price)}</span></div>)}</div>
-    <div className="inv-summary"><div><h3>PAYMENT SUMMARY</h3><p><span>Total Project Value</span><strong>LKR {money(data.total)}</strong></p><p><span>Advance ({data.advancePct}%)</span><strong>LKR {money(data.advance)}</strong></p><p><span>Amount Paid</span><strong>LKR {money(displayPaid)}</strong></p><p><span>Remaining Balance</span><strong>LKR {money(displayDue)}</strong></p></div><div className="amount-card"><span>{data.customer} - {data.type}</span><h3>{data.type==="Quotation"?"TOTAL ESTIMATE":paidInFull?"PAYMENT COMPLETE":`${data.advancePct}% ADVANCE PAYMENT`}</h3><div><b>{paidInFull?"PAYMENT STATUS":"AMOUNT DUE"}</b><strong>{paidInFull?"PAID IN FULL":`LKR ${money(data.type==="Advance Payment Invoice"?data.advance:displayDue||data.total)}`}</strong></div></div></div>
+    <div className="inv-table"><div className="inv-row inv-th"><span>#</span><span>DESCRIPTION</span><span>QTY</span><span>UNIT PRICE</span><span>AMOUNT</span></div>{data.items.map((item:Item,index:number)=><div className="inv-row" key={item.id} style={item.discount?{background:"#eaf7ee",color:"#17683a",fontWeight:700}:undefined}><span>{index+1}</span><span><strong>{item.name}</strong><small>{item.description}</small></span><span>{item.qty}</span><span>{item.price===0&&item.free!==false?"FREE":money(item.price)}</span><span>{item.price===0&&item.free!==false?"FREE":money(item.qty*item.price)}</span></div>)}</div>
+    <div className="inv-summary"><div><h3>PAYMENT SUMMARY</h3>{data.pastedQuote?.discount>0&&<><p><span>Original price</span><strong>LKR {money(data.pastedQuote.originalPrice*data.pastedQuote.quantity)}</strong></p><p><span>{data.pastedQuote.discountName}</span><strong style={{color:"#16804b"}}>− LKR {money(data.pastedQuote.discount)}</strong></p></>}<p><span>{data.pastedQuote?"Final offer price":"Total Project Value"}</span><strong>LKR {money(data.total)}</strong></p><p><span>Advance ({data.advancePct}%)</span><strong>LKR {money(data.advance)}</strong></p>{data.pastedQuote&&<p><span>Remaining payment ({100-data.advancePct}%)</span><strong>LKR {money(data.total-data.advance)}</strong></p>}<p><span>Amount Paid</span><strong>LKR {money(displayPaid)}</strong></p><p><span>Remaining Balance</span><strong>LKR {money(displayDue)}</strong></p></div><div className="amount-card"><span>{data.customer} - {data.type}</span><h3>{data.type==="Quotation"?"TOTAL ESTIMATE":paidInFull?"PAYMENT COMPLETE":`${data.advancePct}% ADVANCE PAYMENT`}</h3><div><b>{paidInFull?"PAYMENT STATUS":"AMOUNT DUE"}</b><strong>{paidInFull?"PAID IN FULL":`LKR ${money(data.type==="Advance Payment Invoice"?data.advance:displayDue||data.total)}`}</strong></div></div></div>
     {data.bankAccountNumber&&<div className="inv-bank"><div><strong>BANK PAYMENT DETAILS</strong><span>Use the document number as your payment reference</span></div><dl><dt>Bank</dt><dd>{data.bankName}</dd><dt>Branch</dt><dd>{data.bankBranch}</dd><dt>Account Name</dt><dd>{data.bankAccountName}</dd><dt>Account Number</dt><dd>{data.bankAccountNumber}</dd></dl></div>}
     {(data.installationDetails||data.serialDetails||data.softwareDetails||data.warrantyDetails)&&<div className="inv-extra"><h3>PROJECT / INSTALLATION DETAILS</h3><div>{data.installationDetails&&<p><b>Installation</b><span>{data.installationDetails}</span></p>}{data.serialDetails&&<p><b>Serial / License</b><span>{data.serialDetails}</span></p>}{data.softwareDetails&&<p><b>Software</b><span>{data.softwareDetails}</span></p>}{data.warrantyDetails&&<p><b>Warranty / Delivery</b><span>{data.warrantyDetails}</span></p>}</div></div>}
     <div className="inv-bottom"><div><h3>TERMS & CONDITIONS</h3><ol>{String(data.terms||"").split("\n").filter(Boolean).map((term:string,index:number)=><li key={index}>{term}</li>)}</ol><p>{data.notes}</p></div><div className="signature">{data.signature?<img src={data.signature} alt="Signature"/>:<em>Chamilka</em>}<strong>{data.signerName}</strong><span>{data.signerTitle}</span><span>{data.businessName}</span></div></div>
@@ -1068,4 +1158,36 @@ function BusinessLoansPanel({userId}:{userId:string}){
  <div style={{display:"flex",justifyContent:"space-between",gap:8,flexWrap:"wrap"}}><h3>Loan history</h3><button className="secondary" disabled={!ready} onClick={exportLoans}><Download size={16}/>Export CSV</button></div>
  {loans.map(l=><div key={l.id} style={{border:"1px solid var(--line,#dce4ed)",borderRadius:12,padding:14,overflowWrap:"anywhere"}}><strong>{l.lender}</strong><p>{l.loan_date}{l.due_date?" · Due "+l.due_date:""}</p><p>{fmt(l.principal)} borrowed · {fmt(principalPaid(l.id))} repaid</p><p><strong>{fmt(outstanding(l))} outstanding</strong> · {outstanding(l)===0?"Principal settled":l.due_date&&l.due_date<today?"Overdue":"Active"}</p>{l.notes&&<p>{l.notes}</p>}{payments.filter(p=>p.loan_id===l.id).map(p=><div key={p.id} style={{fontSize:12,borderTop:"1px solid var(--line,#dce4ed)",paddingTop:8,marginTop:8}}>{p.payment_date} · Principal {fmt(p.principal_paid)} · Interest {fmt(p.interest_paid)}{p.notes&&<p>{p.notes}</p>}</div>)}</div>)}{!loans.length&&<p>{ready?"No loans recorded yet.":"Loading loans…"}</p>}
  </section>;
+}
+
+function quoteScopeSections(q:PastedQuote):[string,string[]][]{
+  return ([["Project description",q.description?[q.description]:[]],["Proposed system features",q.features.map((v,i)=>(i+1)+". "+v)],["Free benefits",q.benefits.map(v=>"• "+v)],["Cloud storage policy",q.storage],["Payment terms",q.paymentTerms],["Terms & conditions",q.conditions]] as [string,string[]][]).filter(([,rows])=>rows.length);
+}
+async function appendQuotationScope(pdf:import("jspdf").jsPDF,capture:typeof import("html2canvas").default,q:PastedQuote,number:string,logo:string){
+  const root=document.createElement("div");root.style.cssText="position:absolute;left:-12000px;top:0;width:794px;background:white;color:#13233f;font:14px/1.5 Arial,sans-serif;";document.body.appendChild(root);
+  const el=(tag:string,content:string,style:string)=>{const e=document.createElement(tag);e.textContent=content;e.style.cssText=style;return e;};
+  const pages:HTMLElement[]=[];let page:HTMLElement,body:HTMLElement;
+  const newPage=()=>{page=el("div","","width:794px;height:1123px;box-sizing:border-box;background:#fff;color:#13233f;position:relative;padding:36px;overflow:hidden;font:14px/1.55 Arial,sans-serif;");const header=el("div","","display:flex;align-items:center;gap:14px;border-bottom:3px solid #0878b5;padding-bottom:15px;margin-bottom:18px;");const img=document.createElement("img");img.src=logo;img.alt="Harsh Apex";img.style.cssText="width:68px;height:68px;object-fit:contain";const title=el("div","","flex:1");title.append(el("div","HARSH APEX DIGITAL SOLUTIONS","font-weight:800;font-size:16px;color:#0872a7"),el("div",q.title,"font-size:20px;font-weight:800;overflow-wrap:anywhere"),el("div","Quotation "+number+" | "+q.issueDate,"font-size:12px;color:#536174"));header.append(img,title);page.append(header);body=el("div","","");page.append(body);page.append(el("div","Harsh Apex Digital Solutions · "+number+" · Page "+(pages.length+2),"position:absolute;bottom:22px;left:36px;right:36px;border-top:1px solid #d5dee7;padding-top:8px;font-size:11px;color:#536174"));root.append(page);pages.push(page);};
+  const fits=()=>body.getBoundingClientRect().bottom-page.getBoundingClientRect().top<1055;
+  try{
+    newPage();
+    for(const [heading,rows] of quoteScopeSections(q)){
+      let h=el("h2",heading,"font-size:17px;color:#0b668a;margin:14px 0 8px;border-bottom:1px solid #dce6ef;padding-bottom:5px");body.append(h);
+      if(!fits()){h.remove();newPage();body.append(h);}
+      let count=0;
+      for(const row of rows){
+        // Split exceptionally long paragraphs at safe character boundaries, never silently truncate.
+        const chunks=row.match(/[\s\S]{1,600}/g)||[""];
+        for(const chunk of chunks){
+          const p=el("div",chunk,"font-size:13px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;padding:5px 0;border-bottom:1px solid #edf1f5");
+          body.append(p);
+          if(!fits()){p.remove();if(!count)h.remove();newPage();h=el("h2",heading+(count?" (continued)":""),"font-size:17px;color:#0b668a;margin:0 0 8px;border-bottom:1px solid #dce6ef;padding-bottom:5px");body.append(h,p);if(!fits())throw Error("Quotation section does not fit on an A4 page");}
+          count++;
+        }
+      }
+    }
+    await document.fonts.ready;
+    await Promise.all(Array.from(root.querySelectorAll("img")).map(img=>img.decode().catch(()=>undefined)));
+    for(const sheet of pages){const canvas=await capture(sheet,{scale:2,backgroundColor:"#fff",useCORS:true,logging:false,windowWidth:1200});pdf.addPage();pdf.addImage(canvas.toDataURL("image/jpeg",0.95),"JPEG",0,0,210,297,undefined,"FAST");canvas.width=0;canvas.height=0;}
+  }finally{root.remove();}
 }
