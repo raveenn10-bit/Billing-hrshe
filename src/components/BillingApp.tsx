@@ -24,17 +24,34 @@ type Status = "Pending" | "Partially Paid" | "Paid" | "Unpaid" | "Overdue";
 type QuotationStage = "Draft" | "Sent" | "Accepted" | "Declined";
 type Item = { id: number; name: string; description: string; qty: number; price: number; free?: boolean; discount?: boolean };
 type PastedQuote={title:string;description:string;features:string[];benefits:string[];storage:string[];conditions:string[];paymentTerms:string[];originalPrice:number;quantity:number;discount:number;discountName:string;expectedTotal:number;advancePct:number;issueDate:string;customerName:string;phone:string;email:string;website:string;itemName:string};
-function parsePastedQuote(raw:string):PastedQuote{
+function parsePastedQuote(raw:string, overrides:Record<string,string>={}):PastedQuote{
   if(raw.length>50000)throw Error("Paste a quotation shorter than 50,000 characters.");
-  const lines=raw.split(/\r?\n/).map(line=>line.replace(/\*\*|__/g,"").replace(/^\s*(?:[-*•]\s+|\d+[.)]\s+|#{1,6}\s+)/,"").trim()).filter(Boolean);
-  const field=(label:string)=>lines.find(line=>line.toLowerCase().startsWith(label.toLowerCase()+":"))?.slice(label.length+1).trim()||"";
+  const lines=raw.normalize("NFKC").split(/\r?\n/).map(line=>line.replace(/\*\*|__|~~|`/g,"").replace(/^[\s#>*•▪✓✅🎄📌💰💵📋📅]+/u,"").replace(/^\d+[.)]\s+/,"").trim()).filter(line=>line&&!/^[-–—_=\s|:]+$/.test(line));
+  const normalize=(s:string)=>s.toLowerCase().replace(/&/g,"and").replace(/[^a-z0-9%]+/g," ").trim();
+  const field=(...labels:string[])=>{
+    for(const label of labels){
+      const key=normalize(label);
+      for(let i=0;i<lines.length;i++){
+        const line=lines[i];
+        const cells=line.includes("|")?line.split("|").map(x=>x.trim()).filter(Boolean):[];
+        if(cells.length>=2&&normalize(cells[0])===key)return cells[1];
+        const pair=line.match(/^(.+?)\s*[:：]\s*(.*)$/)||line.match(/^(.+?)\s+[–—-]\s+(.+)$/);
+        if(pair&&normalize(pair[1])===key)return pair[2]||lines[i+1]||"";
+        if(normalize(line)===key&&lines[i+1])return lines[i+1];
+        const amountLine=line.match(/^(.+?)\s+((?:LKR|Rs\.?|රු\.?)\s*[\d,]+(?:\.\d{1,2})?)\s*$/i);
+        if(amountLine&&normalize(amountLine[1])===key)return amountLine[2];
+      }
+    }
+    return "";
+  };
+  const headings=["Project Description","Project Overview","Overview","Proposed System Features","System Features","Features","Scope of Work","Proposed Features","Free Benefits","Benefits","Included Benefits","Free Inclusions","Cloud Storage Policy","Storage Policy","Pricing","Pricing Details","Price Breakdown","Investment","Project Investment","Payment Terms","Payment Details","Terms & Conditions","Terms and Conditions","Quotation Generation Instructions"];
+  const isHeading=(line:string,heading:string)=>normalize(line)===normalize(heading);
   const section=(heading:string)=>{
-    const headings=["Project Description","Proposed System Features","System Features","Features","Free Benefits","Benefits","Cloud Storage Policy","Pricing","Payment Terms","Terms & Conditions","Terms and Conditions","Quotation Generation Instructions"];
-    const i=lines.findIndex(line=>line.toLowerCase()===heading.toLowerCase()+":"||line.toLowerCase()===heading.toLowerCase());
+    const i=lines.findIndex(line=>isHeading(line,heading));
     if(i<0)return [];
     const result:string[]=[];
     for(let j=i+1;j<lines.length;j++){
-      if(headings.some(h=>lines[j].toLowerCase()===h.toLowerCase()+":"||lines[j].toLowerCase()===h.toLowerCase())||/^Final payable quotation amount\b/i.test(lines[j]))break;
+      if(headings.some(h=>isHeading(lines[j],h))||/^Final payable quotation amount\b/i.test(lines[j]))break;
       result.push(lines[j]);
     }
     return result;
@@ -42,20 +59,25 @@ function parsePastedQuote(raw:string):PastedQuote{
   const firstSection=(...names:string[])=>names.map(section).find(x=>x.length)||[];
   const amount=(label:string,value:string,required=true)=>{
     if(!value){if(required)throw Error("Missing "+label+".");return 0;}
-    const cleaned=value.replace(/^(?:LKR|Rs\.?)\s*/i,"").replace(/,/g,"").trim();
+    const cleaned=value.replace(/^(?:[-−]\s*)?(?:LKR|Rs\.?|රු\.?)\s*/i,"").replace(/^[-−]\s*/,"").replace(/\s*(?:LKR|Rs\.?)$/i,"").replace(/,/g,"").trim();
     if(!/^\d+(?:\.\d{1,2})?$/.test(cleaned)||!Number.isFinite(Number(cleaned))||Number(cleaned)>999999999999.99)throw Error("Invalid "+label+".");
     return Number(cleaned);
   };
   const cents=(n:number)=>Math.round(n*100);
-  const title=field("Quotation Title")||field("Title")||field("Item");
-  const itemName=field("Item")||title;
-  if(!title||!itemName)throw Error("Quotation Title or Item is required.");
-  const originalPrice=amount("Original Unit Price",field("Original Unit Price")||field("Unit Price"));
-  const quantity=amount("Quantity",field("Quantity")||"1");
+  const titleCandidate=lines.slice(0,15).find(l=>l.length>=8&&l.length<=180&&/\b(ERP|Payroll|Management System|Website|E-Commerce|POS|Development|Software|Application|Design|System)\b/i.test(l)&&!/^create |^prepared |^from |^customer |^date |^project description|^project overview|^quotation generation/i.test(l)&&!headings.some(h=>isHeading(l,h))&&!/\b(?:LKR|Rs\.)\s*[\d,]/i.test(l));
+  const title=overrides.title?.trim()||field("Quotation Title","Project Title","Project Name","Title","Item","Service")||titleCandidate?.replace(/^(?:quotation|proposal)\s*[:–—-]\s*/i,"")||"";
+  const itemName=field("Item","Service")||title;
+  if(!title||!itemName)throw Error("Enter the project title in Quick details below, then create the draft.");
+  const finalText=overrides.total?.trim()||field("Final Total","Final Offer Price","Final Price","Final Project Price","Total Payable","Grand Total","Total Project Cost","Total Project Value","Total Investment","Offer Price","Christmas Offer Price","Discounted Price","Final Amount","Total Amount","Total");
+  const originalText=overrides.original?.trim()||field("Original Unit Price","Original Price","Original Project Price","Regular Price","Standard Price","Normal Price","Unit Price","Project Price","Original Total");
+  const discountText=overrides.discount?.trim()||field("Fixed Discount Amount","Discount Amount","Christmas Special Offer Discount","Christmas Discount","Special Discount","Discount");
+  const quantity=amount("Quantity",field("Quantity","Qty")||"1");
   if(!Number.isInteger(quantity)||quantity<=0||quantity>10000)throw Error("Quantity must be a positive whole number.");
-  const discount=amount("Fixed Discount Amount",field("Fixed Discount Amount")||field("Discount Amount"),false);
-  const expectedTotal=amount("Final Total",field("Final Total")||field("Total"));
+  const expectedTotal=amount("Final Total (or enter it in Quick details)",finalText);
+  const originalPrice=originalText?amount("Original Price",originalText):discountText?((expectedTotal+amount("Discount",discountText))/quantity):expectedTotal/quantity;
   const gross=originalPrice*quantity;
+  const discount=discountText?amount("Discount",discountText):Math.round((gross-expectedTotal)*100)/100;
+  if(discount<0)throw Error("Original price cannot be less than final price.");
   if(expectedTotal<=0||discount>gross||cents(gross)-cents(discount)!==cents(expectedTotal))throw Error("Original price × quantity − discount must equal Final Total exactly.");
   const finalInstruction=lines.find(l=>/^Final payable quotation amount must be exactly /i.test(l));
   if(finalInstruction&&cents(amount("Final payable quotation amount",finalInstruction.replace(/^Final payable quotation amount must be exactly /i,"").replace(/\.+$/,"")))!==cents(expectedTotal))throw Error("Final payable amount conflicts with Final Total.");
@@ -65,17 +87,17 @@ function parsePastedQuote(raw:string):PastedQuote{
   if(received!==0)throw Error("Paste Import creates unpaid quotations only. Record actual payments separately.");
   const payStatus=field("Payment Status");
   if(payStatus&&!/^(unpaid|pending)$/i.test(payStatus))throw Error("Paste Import requires an unpaid quotation.");
-  const advanceLine=lines.find(l=>/^Required Advance Payment\s*\(/i.test(l)||/^Advance Payment\s*\(/i.test(l));
-  const advanceMatch=advanceLine?.match(/\((\d+(?:\.\d+)?)%\)\s*:\s*(.+)$/);
-  if(!advanceMatch)throw Error("Include Required Advance Payment (percentage%): LKR amount.");
-  const advancePct=Number(advanceMatch[1]);
-  if(advancePct<0||advancePct>100||cents(amount("Advance Payment",advanceMatch[2]))!==cents(expectedTotal*advancePct/100))throw Error("Advance amount does not match the advance percentage.");
+  const advanceLine=lines.find(l=>/\badvance\b/i.test(l)&&/\d+(?:\.\d+)?\s*%/.test(l));
+  const advanceMatch=advanceLine?.match(/(\d+(?:\.\d+)?)\s*%/);
+  const advancePct=overrides.advance?.trim()?Number(overrides.advance):advanceMatch?Number(advanceMatch[1]):50;
+  const advanceMoney=advanceLine?.match(/(?:LKR|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i);
+  if(!Number.isFinite(advancePct)||advancePct<0||advancePct>100||(advanceMoney&&cents(amount("Advance Payment",advanceMoney[1]))!==cents(expectedTotal*advancePct/100)))throw Error("Advance amount does not match the advance percentage.");
   const remainingLine=lines.find(l=>/^Remaining Payment\s*\(/i.test(l));
   const remainingMatch=remainingLine?.match(/\((\d+(?:\.\d+)?)%\)\s*:\s*(.+)$/);
   if(remainingLine&&(!remainingMatch||Math.abs(Number(remainingMatch[1])+advancePct-100)>0.0001||cents(amount("Remaining Payment",remainingMatch[2]))!==cents(expectedTotal*(100-advancePct)/100)))throw Error("Remaining payment does not match the final total.");
   const outstanding=field("Current Outstanding Balance");
   if(outstanding&&cents(amount("Current Outstanding Balance",outstanding))!==cents(expectedTotal))throw Error("Outstanding balance must equal the unpaid total.");
-  const dateText=field("Quotation Date")||field("Issue Date");
+  const dateText=field("Quotation Date","Issue Date","Date");
   let issueDate="";
   if(dateText){
     const iso=dateText.match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -84,7 +106,7 @@ function parsePastedQuote(raw:string):PastedQuote{
     else if(long){const months=["january","february","march","april","may","june","july","august","september","october","november","december"];const m=months.indexOf(long[2].toLowerCase());if(m>=0)issueDate=long[3]+"-"+String(m+1).padStart(2,"0")+"-"+long[1].padStart(2,"0");}
     if(!issueDate||!Number.isFinite(Date.parse(issueDate))||new Date(issueDate).toISOString().slice(0,10)!==issueDate)throw Error("Use a valid quotation date (YYYY-MM-DD or 10 December 2026).");
   }else issueDate=new Date(Date.now()+5.5*3600000).toISOString().slice(0,10);
-  return {title,itemName,description:field("Project Description")||section("Project Description").join("\n"),features:firstSection("Proposed System Features","System Features","Features"),benefits:firstSection("Free Benefits","Benefits"),storage:section("Cloud Storage Policy"),conditions:firstSection("Terms & Conditions","Terms and Conditions"),paymentTerms:section("Payment Terms"),originalPrice,quantity,discount,discountName:field("Discount Name")||"Discount",expectedTotal,advancePct,issueDate,customerName:field("Customer Name")||field("Customer / Company")||field("Customer")||field("Company Name"),phone:field("Customer Phone")||field("Phone / WhatsApp"),email:field("Customer Email"),website:field("Customer Website")};
+  return {title,itemName,description:section("Project Description").join("\n")||section("Project Overview").join("\n")||field("Project Description","Project Overview"),features:firstSection("Proposed System Features","System Features","Features","Scope of Work","Proposed Features"),benefits:firstSection("Free Benefits","Benefits","Included Benefits","Free Inclusions"),storage:firstSection("Cloud Storage Policy","Storage Policy"),conditions:firstSection("Terms & Conditions","Terms and Conditions"),paymentTerms:firstSection("Payment Terms","Payment Details"),originalPrice,quantity,discount,discountName:field("Discount Name")||(raw.match(/Christmas/i)?"Christmas Special Offer":"Discount"),expectedTotal,advancePct,issueDate,customerName:field("Customer Name","Customer / Company","Customer","Client Name","Prepared For","Company Name"),phone:field("Customer Phone")||field("Phone / WhatsApp"),email:field("Customer Email"),website:field("Customer Website")};
 }
 
 type DocumentRecord = { id: string; customer: string; type: DocType; total: number; paid: number; status: Status; date: string; snapshot?: any; deletedAt?: string | null };
@@ -158,6 +180,7 @@ export default function BillingApp() {
   const [pastedText,setPastedText]=useState("");
   const [pasteOpen,setPasteOpen]=useState(false);
   const [pasteError,setPasteError]=useState("");
+  const [pasteDetails,setPasteDetails]=useState<Record<string,string>>({});
   const [pastedQuote,setPastedQuote]=useState<PastedQuote|null>(null);
   const [saving, setSaving] = useState(false);
   const [smsLanguage, setSmsLanguage] = useState<"english"|"sinhala"|"singlish">("english");
@@ -187,7 +210,9 @@ export default function BillingApp() {
   const importQuotation=()=>{
     setPasteError("");
     try{
-      const q=parsePastedQuote(pastedText);
+      const q=parsePastedQuote(pastedText,pasteDetails);
+      if(!q.features.length&&!q.benefits.length&&!q.description){q.description=pastedText.split(/Quotation Generation Instructions\s*:/i)[0].trim();}
+      if(!q.features.length&&q.description.length>12000)throw Error("Please shorten the quotation text or use a Features heading.");
       if(editingId&&!window.confirm("Start a new quotation? Any unsaved edits to the current document will be discarded."))return;
       const matching=q.customerName?customers.filter(c=>[c.name,c.businessName].some(n=>n?.trim().toLowerCase()===q.customerName.toLowerCase())):[];
       newDocument();setPastedQuote(q);setType("Quotation");setStatus("Unpaid");setIssueDate(q.issueDate);setAdvancePct(q.advancePct);setPaid(0);
@@ -195,7 +220,7 @@ export default function BillingApp() {
       setNotes("See the attached quotation pages for detailed scope and payment terms.");
       if(matching.length===1){const c=matching[0];setCustomer(c.name||c.businessName);setPhone(c.phone||"");setEmail(c.email||"");setWebsite(c.website||"");}
       else{setCustomer(q.customerName);setPhone(q.phone);setEmail(q.email);setWebsite(q.website);}
-      setPasteOpen(false);notify("Quotation prepared. Select or enter the customer, review and save.");
+      setPasteDetails({});setPasteOpen(false);notify("Quotation prepared. Select or enter the customer, review and save.");
     }catch(e){setPasteError(e instanceof Error?e.message:"Could not parse quotation");}
   };
   const notify = (message: string) => { setToast(message); setTimeout(() => setToast(""), 2600); };
@@ -609,7 +634,7 @@ export default function BillingApp() {
           notify("Project cost saved");return true;
         }}/>}
         {active === "create" && <section className="page create-page">
-          <div className="panel" style={{display:"grid",gap:12,marginBottom:16,minWidth:0}}><div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}><div><span className="eyebrow">SMART QUOTATION IMPORT</span><h3 style={{margin:"5px 0"}}>Paste quotation instructions</h3><small>Paste a ChatGPT quotation with labelled pricing, scope and payment terms. No AI credits required.</small></div><button className="primary" onClick={()=>setPasteOpen(v=>!v)}><FilePlus2 size={17}/>{pasteOpen?"Close":"Paste & create"}</button></div>{pasteOpen&&<><textarea aria-label="Quotation instructions" value={pastedText} onChange={e=>{setPastedText(e.target.value);setPasteError("");}} rows={12} maxLength={50000} placeholder={"Quotation Title: ...\nQuotation Date: ...\nPricing:\nItem: ...\nQuantity: 1\nOriginal Unit Price: LKR ...\nFixed Discount Amount: LKR ...\nFinal Total: LKR ...\nPayment Terms:\nRequired Advance Payment (50%): LKR ..."} style={{width:"100%",resize:"vertical",minHeight:200}}/>{pasteError&&<p role="alert" style={{color:"#b91c1c"}}>{pasteError}</p>}<button className="primary" disabled={!pastedText.trim()||saving} onClick={importQuotation}><Check size={16}/>Create quotation draft</button></>}{pastedQuote&&<div style={{padding:12,borderRadius:10,border:"1px solid var(--line)",display:"grid",gap:6}}><strong>{pastedQuote.title}</strong><span>{pastedQuote.features.length} features · {pastedQuote.benefits.length} benefits · Final LKR {pastedQuote.expectedTotal.toLocaleString("en-LK",{minimumFractionDigits:2,maximumFractionDigits:2})}</span><small>{customer.trim()?"Review the draft before saving.":"Select an existing customer or enter the customer name below. Saving requires a customer."}</small></div>}</div>
+          <div className="panel" style={{display:"grid",gap:12,marginBottom:16,minWidth:0}}><div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}><div><span className="eyebrow">SMART QUOTATION IMPORT</span><h3 style={{margin:"5px 0"}}>Paste quotation instructions</h3><small>Paste a ChatGPT quotation with labelled pricing, scope and payment terms. No AI credits required.</small></div><button className="primary" onClick={()=>setPasteOpen(v=>!v)}><FilePlus2 size={17}/>{pasteOpen?"Close":"Paste & create"}</button></div>{pasteOpen&&<><textarea aria-label="Quotation instructions" value={pastedText} onChange={e=>{setPastedText(e.target.value);setPasteError("");}} rows={12} maxLength={50000} placeholder={"Quotation Title: ...\nQuotation Date: ...\nPricing:\nItem: ...\nQuantity: 1\nOriginal Unit Price: LKR ...\nFixed Discount Amount: LKR ...\nFinal Total: LKR ...\nPayment Terms:\nRequired Advance Payment (50%): LKR ..."} style={{width:"100%",resize:"vertical",minHeight:200}}/>{pasteError&&<p role="alert" style={{color:"#b91c1c"}}>{pasteError}</p>}<details open={!!pasteError}><summary style={{cursor:"pointer",fontWeight:600}}>Quick details (only if not detected)</summary><div className="field-grid" style={{marginTop:12}}>{[["title","Project title"],["original","Original unit price (LKR)"],["discount","Discount amount (LKR)"],["total","Final total (LKR)"],["advance","Advance % (default 50)"]].map(([key,label])=><Field key={key} label={label}><input value={pasteDetails[key]||""} inputMode={key==="title"?"text":"decimal"} onChange={e=>setPasteDetails(v=>({...v,[key]:e.target.value}))}/></Field>)}</div><small>Check all detected amounts before saving. Missing advance defaults to 50%. No customer is invented.</small></details><button className="primary" disabled={!pastedText.trim()||saving} onClick={importQuotation}><Check size={16}/>Create quotation draft</button></>}{pastedQuote&&<div style={{padding:12,borderRadius:10,border:"1px solid var(--line)",display:"grid",gap:6}}><strong>{pastedQuote.title}</strong><span>{pastedQuote.features.length} features · {pastedQuote.benefits.length} benefits · Final LKR {pastedQuote.expectedTotal.toLocaleString("en-LK",{minimumFractionDigits:2,maximumFractionDigits:2})}</span><small>{customer.trim()?"Review the draft before saving.":"Select an existing customer or enter the customer name below. Saving requires a customer."}</small></div>}</div>
           <div className="sms-sendbar"><div><MessageSquareText/><span><strong>Customer SMS</strong><small>Save and send a secure document link through Text.lk</small></span></div><select value={smsLanguage} onChange={e=>setSmsLanguage(e.target.value as typeof smsLanguage)}><option value="english">English</option><option value="sinhala">සිංහල</option><option value="singlish">Singlish</option></select><button className="secondary" onClick={saveAndSendSms} disabled={saving||!phone}><Send size={17}/>{saving?"Sending…":"Send SMS"}</button></div>
           <div className="studio-toolbar"><div><span className="eyebrow">LIVE DOCUMENT BUILDER</span><h2>Create a polished document</h2></div><div>{aiContext&&<button className="primary" onClick={approveAndSend} disabled={saving}><Check size={17}/>Approve &amp; send via WhatsApp</button>}<button className="secondary" disabled={saving||!cloudReady} onClick={saveDocument}><Save size={17}/>Save</button><button className="primary" onClick={downloadPdf} disabled={saving}><Download size={17}/>{saving ? "Generating..." : "Download A4 PDF"}</button><button className="secondary" onClick={downloadPng} disabled={saving}><Download size={17}/>PNG</button></div></div>{aiContext&&<div className="export-note ai-note"><strong>AI quotation for {aiContext.phone}.</strong> Review every field before approving.{aiContext.warnings.map((w,i)=><span key={i}> ⚠ {w}</span>)} <button className="link-btn" onClick={()=>setAiContext(null)}>Dismiss</button></div>}<div className="export-note"><strong>A4 PDF:</strong> direct mobile download in standard 210 × 297 mm invoice size. <strong>PNG:</strong> optional high-resolution image export.</div>
           <div className="builder-layout"><div className="form-panel">
