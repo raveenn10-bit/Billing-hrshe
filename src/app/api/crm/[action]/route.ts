@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin, requireUser } from "@/lib/supabase-admin";
-import { analyzeConversation, generateQuotation } from "@/lib/crm-intel";
+import { analyzeConversation, generateQuotation, getSettings, gemini } from "@/lib/crm-intel";
 import { cancelPendingAutoReplies } from "@/lib/auto-reply";
 
 export const runtime = "nodejs";
@@ -14,6 +14,23 @@ export async function POST(request: Request, { params }: { params: Promise<{ act
     const { user } = await requireUser(request);
     const db = getSupabaseAdmin();
     const body = await request.json().catch(() => ({}));
+    if(action==="business-insight"){
+      const allowed=["cash","profit","priorities"];
+      if(!allowed.includes(body.topic))return NextResponse.json({error:"Select a supported topic."},{status:400});
+      const settings=await getSettings(db,user.id);
+      if(!settings.analysis_enabled||settings.emergency_stop||!process.env.GEMINI_API_KEY)return NextResponse.json({error:"AI is disabled or Gemini API is not configured."},{status:400});
+      const day=new Date();day.setUTCHours(0,0,0,0);
+      const usage=await db.from("ai_usage").select("input_tokens,output_tokens",{count:"exact"}).eq("user_id",user.id).gte("created_at",day.toISOString());
+      if(usage.error||usage.count===null||usage.count>=(settings.daily_request_limit||100)||usage.count>1000||(usage.data||[]).reduce((n,x)=>n+Number(x.input_tokens||0)+Number(x.output_tokens||0),0)+3000>Number(settings.daily_token_limit||100000))return NextResponse.json({error:"Daily AI limit reached or usage unavailable."},{status:429});
+      const [d,e]=await Promise.all([db.from("documents").select("document_type,total,paid,snapshot,deleted_at",{count:"exact"}).eq("user_id",user.id).is("deleted_at",null).limit(1000),db.from("business_expenses").select("amount",{count:"exact"}).eq("user_id",user.id).limit(1000)]);
+      if(d.error||e.error||d.count===null||e.count===null||d.count>(d.data||[]).length||e.count>(e.data||[]).length)return NextResponse.json({error:"Financial data is incomplete; no AI request was made."},{status:503});
+      const bills=(d.data||[]).filter(x=>x.document_type==="Advance Payment Invoice"||x.document_type==="Full Payment Invoice"||(x.document_type==="Quotation"&&x.snapshot?.quotationStage!=="Declined"&&(x.snapshot?.quotationStage==="Accepted"||Number(x.paid)>0)));
+      const totals={confirmedDocumentValue:bills.reduce((a,x)=>a+Number(x.total),0),recordedPayments:bills.reduce((a,x)=>a+Number(x.paid),0),outstanding:bills.reduce((a,x)=>a+Math.max(0,Number(x.total)-Number(x.paid)),0),operatingExpenses:(e.data||[]).reduce((a,x)=>a+Number(x.amount),0),directCostsComplete:bills.every(x=>typeof x.snapshot?.reportCost==="number"&&Number.isFinite(x.snapshot.reportCost)&&x.snapshot.reportCost>=0),recordedDirectCosts:bills.reduce((a,x)=>a+(typeof x.snapshot?.reportCost==="number"&&Number.isFinite(x.snapshot.reportCost)&&x.snapshot.reportCost>=0?x.snapshot.reportCost:0),0)};
+      const prompt="You are a business reporting assistant. Return JSON {answer: string} in concise Sinhala-English. Use only the supplied aggregate LKR figures. These are all-time document balances, not actual dated cash flow; overlapping documents may exist. Do not invent facts or claim exact profit when costs are missing. Provide practical non-investment business actions. Topic: "+body.topic+". Aggregate figures: "+JSON.stringify(totals);
+      const answer=await gemini(db,user.id,[{text:prompt}],700);
+      if(typeof answer?.answer!=="string"||!answer.answer.trim())return NextResponse.json({error:"Gemini returned no answer. Check the API configuration or quota; no retry was made."},{status:502});
+      return NextResponse.json({answer:answer.answer.slice(0,5000)});
+    }
     if (action === "reanalyze") {
       if (typeof body.conversationId !== "string") return NextResponse.json({ error: "conversationId required" }, { status: 400 });
       return NextResponse.json(await analyzeConversation(db, user.id, body.conversationId, { full: Boolean(body.full) }));
