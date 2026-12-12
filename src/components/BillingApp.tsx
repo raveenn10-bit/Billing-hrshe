@@ -137,6 +137,7 @@ const seedDocs: DocumentRecord[] = [
 export default function BillingApp() {
   const [active, setActive] = useState("dashboard");
   const [mobileMenu, setMobileMenu] = useState(false);
+  useEffect(()=>{if(!mobileMenu)return;const close=(e:KeyboardEvent)=>{if(e.key==="Escape")setMobileMenu(false)};window.addEventListener("keydown",close);return()=>window.removeEventListener("keydown",close);},[mobileMenu]);
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [docs, setDocs] = useState<DocumentRecord[]>([]);
@@ -631,17 +632,40 @@ export default function BillingApp() {
         .apex-skeleton{display:block;border-radius:12px;background:#e8edf3;background-image:linear-gradient(100deg,#e8edf3 25%,#f6f8fb 49%,#e8edf3 75%);background-size:220% 100%;animation:apex-shimmer 1.35s ease-in-out infinite}
         .apex-skeleton-heading{height:28px;width:min(62%,320px)}.apex-skeleton-card{height:108px}.apex-skeleton-panel{display:grid;gap:14px}.apex-skeleton-row{height:36px;width:100%}.apex-skeleton-row:nth-child(2n){width:85%}
         @media(hover:hover) and (pointer:fine){.dashboard-page .stat{transition:box-shadow .18s,border-color .18s}.dashboard-page .stat:hover{box-shadow:0 8px 22px #17365912;border-color:#bcd8e8}}
+        /* Deep navy frosted glass; opaque fallback on browsers without blur. */
+        .app-shell .sidebar{background:radial-gradient(ellipse at 5% 0%,#224b79 0%,transparent 46%),radial-gradient(ellipse at 100% 88%,#164a59 0%,transparent 52%),linear-gradient(155deg,#101f39,#0a1930 62%,#132d49);border-right:1px solid #c5e6ff38;box-shadow:inset 0 1px 0 #ffffff20,8px 0 32px #07132620;isolation:isolate}
+        @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.app-shell .sidebar{background:radial-gradient(ellipse at 5% 0%,#3978bc38 0%,transparent 48%),radial-gradient(ellipse at 100% 88%,#26a5a032 0%,transparent 54%),linear-gradient(155deg,rgba(12,28,51,.88),rgba(10,23,43,.90) 62%,rgba(17,42,63,.86));-webkit-backdrop-filter:blur(18px) saturate(135%);backdrop-filter:blur(18px) saturate(135%)}}
+        .app-shell .sidebar .brand{flex-shrink:0;border-bottom-color:#b9d9f224;padding-bottom:20px}
+        .app-shell .sidebar .brand img{border:1px solid #ffffff80;box-shadow:0 4px 14px #0003}
+        .app-shell .sidebar nav{flex:1 1 auto;min-height:0;align-content:start;overflow-y:auto;overscroll-behavior:contain;margin:15px -3px 10px;padding:3px;gap:5px;scrollbar-width:thin;scrollbar-color:#a8c6e04d transparent}
+        .app-shell .sidebar nav button{position:relative;min-height:44px;border:1px solid transparent;border-radius:13px;color:#d9e5f3;background:transparent;box-shadow:none;flex-shrink:0;transition:background-color .18s,border-color .18s,color .18s,transform .18s}
+        .app-shell .sidebar nav button svg{flex-shrink:0;color:#c0d7eb}
+        .app-shell .sidebar nav button:hover{color:#fff;background:#b1d9ff14;border-color:#c3e4ff24;box-shadow:none}
+        .app-shell .sidebar nav button.active{color:#fff;background:linear-gradient(115deg,#65aaff45,#1a95c945 70%,#53d5ae32);border-color:#a1dcff6b;box-shadow:inset 0 1px 0 #ffffff27,0 5px 14px #020e2026}
+        .app-shell .sidebar nav button.active:before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:3px;border-radius:0 5px 5px 0;background:#82e8ed}
+        .app-shell .sidebar nav button.active svg{color:#fff}
+        .app-shell .sidebar .sidebar-card{flex-shrink:0;margin-top:0;background:linear-gradient(125deg,#e5f4ff14,#d1faff08);border:1px solid #c7e4ff30;box-shadow:inset 0 1px 0 #ffffff14;border-radius:16px}
+        .app-shell .sidebar .sidebar-user{flex-shrink:0;border-top-color:#c7e4ff29}
+        .app-shell .sidebar .sidebar-user>button,.app-shell .sidebar .close-mobile{border:1px solid #d3edff24;background:#d3edff10;border-radius:11px;color:#edf7ff}
+        .app-shell .sidebar .close-mobile{width:44px;height:44px;flex-shrink:0;padding:0}
+        .app-shell .sidebar .close-mobile svg{display:block;margin:auto}
+        .apex-sidebar-scrim{display:none}
+        @media(max-width:820px){.app-shell .sidebar{inset:0 auto 0 0;width:min(310px,84vw);border-radius:0 24px 24px 0;box-shadow:inset 0 1px 0 #ffffff25,12px 0 42px #06142942;visibility:hidden;transition:transform .28s cubic-bezier(.2,.75,.25,1),visibility .28s}.app-shell .sidebar.open{visibility:visible}.app-shell .sidebar nav button{padding:10px 12px}.app-shell .sidebar .sidebar-card{padding:12px}.apex-sidebar-scrim{display:block;position:fixed;inset:0;z-index:49;border:0;padding:0;background:rgba(5,17,32,.20);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .25s,visibility .25s}.apex-sidebar-scrim.open{opacity:1;visibility:visible;pointer-events:auto}}
+        @media(max-height:600px){.app-shell .sidebar .brand{padding-bottom:10px}.app-shell .sidebar nav{margin-top:8px}.app-shell .sidebar .sidebar-card{padding:8px}.app-shell .sidebar .sidebar-user{margin-top:8px;padding-top:8px}}
+        @media(prefers-reduced-motion:reduce){.apex-sidebar-scrim{transition:none!important}.app-shell .sidebar nav button{transition:none!important}}
+        @media print{.apex-sidebar-scrim{display:none!important}}
         @media(prefers-reduced-motion:reduce){.app-shell .apex-view,.app-shell .apex-view *,.app-shell .apex-skeleton,.app-shell .sidebar,.app-shell button{animation:none!important;transition:none!important}.app-shell button:active{transform:none!important}}
       `}</style>
       {toast && <div className="toast"><Check size={18}/>{toast}</div>}
-      <aside className={`sidebar ${mobileMenu ? "open" : ""}`}>
-        <div className="brand"><img src="/logo.webp" alt="Harsh Apex"/><div><strong>HARSH APEX</strong><span>BILLING STUDIO</span></div><button className="close-mobile" onClick={() => setMobileMenu(false)}><X/></button></div>
+      <button type="button" className={"apex-sidebar-scrim"+(mobileMenu?" open":"")} tabIndex={-1} aria-label="Close navigation" aria-hidden={!mobileMenu} onClick={()=>setMobileMenu(false)}/>
+      <aside id="apex-navigation" className={`sidebar ${mobileMenu ? "open" : ""}`} aria-label="Main navigation">
+        <div className="brand"><img src="/logo.webp" alt="Harsh Apex"/><div><strong>HARSH APEX</strong><span>BILLING STUDIO</span></div><button type="button" aria-label="Close navigation" className="close-mobile" onClick={() => setMobileMenu(false)}><X/></button></div>
         <nav>{nav.map(([id, label, Icon]) => <button key={id} aria-current={active===id?"page":undefined} className={active === id ? "active" : ""} onClick={() => { setActive(id); setMobileMenu(false); }}><Icon size={19}/><span>{label}</span></button>)}</nav>
         <div className="sidebar-card"><div className="pulse-dot"/><strong>All systems ready</strong><span>Local auto-save enabled</span></div>
         <div className="sidebar-user"><div className="avatar">CH</div><div><strong>{user.email?.split("@")[0] || "Administrator"}</strong><span>Cloud connected</span></div><button onClick={()=>supabase.auth.signOut()}>Sign out</button></div>
       </aside>
       <main>
-        <header className="topbar"><button className="menu" onClick={() => setMobileMenu(true)}><Menu/></button><div><h1>{active === "create" ? "Document Studio" : active[0].toUpperCase() + active.slice(1)}</h1><p>Harsh Apex Digital Solutions</p></div><button className="primary" onClick={newDocument}><Plus size={18}/>New Document</button></header>
+        <header className="topbar"><button type="button" aria-label="Open navigation" aria-expanded={mobileMenu} aria-controls="apex-navigation" className="menu" onClick={() => setMobileMenu(true)}><Menu/></button><div><h1>{active === "create" ? "Document Studio" : active[0].toUpperCase() + active.slice(1)}</h1><p>Harsh Apex Digital Solutions</p></div><button className="primary" onClick={newDocument}><Plus size={18}/>New Document</button></header>
 
         <div key={active} className={"apex-view"+(active==="create"?" apex-editor":"")}>
         {active === "dashboard" && !cloudReady && (cloudError?<section className="page"><div className="panel" role="alert"><h3>Could not load dashboard</h3><p>Your saved data has not been changed. Retry to load current financial totals.</p><button className="primary" onClick={()=>void loadCloudDocuments(user).catch(()=>setCloudError(true))}>Retry connection</button></div></section>:<ModuleSkeleton/>)}
