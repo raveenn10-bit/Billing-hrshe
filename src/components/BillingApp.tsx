@@ -5,11 +5,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
-import WhatsAppLeads, { type WhatsAppLead } from "@/components/WhatsAppLeads";
-import AIAgentModule from "@/components/AIAgentModule";
-import ConversationAnalysis, { type QuotePayload } from "@/components/ConversationAnalysis";
-import KnowledgeBase from "@/components/KnowledgeBase";
-import SMSSettings from "@/components/SMSSettings";
+import dynamic from "next/dynamic";
+import type { WhatsAppLead } from "@/components/WhatsAppLeads";
+import type { QuotePayload } from "@/components/ConversationAnalysis";
 import { calcTotals } from "@/lib/quote-math";
 import { authPost } from "@/lib/api-client";
 import {
@@ -18,6 +16,14 @@ import {
   Settings, Trash2, UserRound, UsersRound, WalletCards, X,
   MessagesSquare, BookOpen, MessageSquareText, Send, Undo2,
 } from "lucide-react";
+
+// Defer heavy tools until the user opens their navigation section.
+function ModuleSkeleton(){return <section className="page apex-loading" role="status" aria-label="Loading section"><span className="apex-skeleton apex-skeleton-heading"/><div className="stats">{[0,1,2].map(i=><div className="apex-skeleton apex-skeleton-card" key={i}/>)}</div><div className="panel apex-skeleton-panel">{[0,1,2,3,4].map(i=><span key={i} className="apex-skeleton apex-skeleton-row"/>)}</div><small>Loading section…</small></section>}
+const WhatsAppLeads=dynamic(()=>import("@/components/WhatsAppLeads"),{ssr:false,loading:ModuleSkeleton});
+const AIAgentModule=dynamic(()=>import("@/components/AIAgentModule"),{ssr:false,loading:ModuleSkeleton});
+const ConversationAnalysis=dynamic(()=>import("@/components/ConversationAnalysis"),{ssr:false,loading:ModuleSkeleton});
+const KnowledgeBase=dynamic(()=>import("@/components/KnowledgeBase"),{ssr:false,loading:ModuleSkeleton});
+const SMSSettings=dynamic(()=>import("@/components/SMSSettings"),{ssr:false,loading:ModuleSkeleton});
 
 type DocType = "Quotation" | "Advance Payment Invoice" | "Full Payment Invoice" | "Payment Receipt";
 type Status = "Pending" | "Partially Paid" | "Paid" | "Unpaid" | "Overdue";
@@ -134,7 +140,9 @@ export default function BillingApp() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [docs, setDocs] = useState<DocumentRecord[]>([]);
+  const dashboardTotals=useMemo(()=>financialTotals(docs),[docs]);
   const [cloudReady,setCloudReady]=useState(false);
+  const [cloudError,setCloudError]=useState(false);
   const [editingId,setEditingId]=useState("");
   const saveLock=useRef(false);
   const [deletedDocs, setDeletedDocs] = useState<DocumentRecord[]>([]);
@@ -225,7 +233,14 @@ export default function BillingApp() {
   };
   const notify = (message: string) => { setToast(message); setTimeout(() => setToast(""), 2600); };
   const loadCloudDocuments = async (currentUser: User) => {
-    const { data: settingsRow } = await supabase.from("business_settings").select("settings").maybeSingle();
+    setCloudError(false);
+    // Independent reads run together rather than waiting for one another.
+    const readDocuments=(offset:number)=>supabase.from("documents").select("document_number, customer_name, document_type, total, paid, status, issue_date, snapshot, deleted_at").eq("user_id",currentUser.id).order("created_at",{ascending:false}).order("document_number").range(offset,offset+499);
+    const [{data:settingsRow},{data:customerRows},firstPage]=await Promise.all([
+      supabase.from("business_settings").select("settings").maybeSingle(),
+      supabase.from("customers").select("id, name, business_name, phone, email, website, address, notes, updated_at").order("updated_at",{ascending:false}),
+      readDocuments(0)
+    ]);
     const savedSettings = settingsRow?.settings as Record<string,string> | undefined;
     if (savedSettings) {
       setBusinessName(savedSettings.businessName || "Harsh Apex Digital Solutions");
@@ -241,10 +256,6 @@ export default function BillingApp() {
       setBrandMessage(savedSettings.brandMessage || brandMessage);
       setTerms(savedSettings.terms || terms);
     }
-    const { data: customerRows } = await supabase
-      .from("customers")
-      .select("id, name, business_name, phone, email, website, address, notes, updated_at")
-      .order("updated_at", { ascending: false });
     if (customerRows) setCustomers(customerRows.map(row => ({
       id: row.id,
       name: row.name,
@@ -258,8 +269,8 @@ export default function BillingApp() {
     })));
     const cloudDocs:DocumentRecord[]=[];
     for(let offset=0;;offset+=500){
-      const {data,error}=await supabase.from("documents").select("document_number, customer_name, document_type, total, paid, status, issue_date, snapshot, deleted_at").eq("user_id",currentUser.id).order("created_at",{ascending:false}).order("document_number").range(offset,offset+499);
-      if(error){notify("Could not load cloud documents. Saving disabled until refresh.");setCloudReady(false);return;}
+      const {data,error}=offset===0?firstPage:await readDocuments(offset);
+      if(error){notify("Could not load cloud documents. Saving disabled until refresh.");setCloudReady(false);setCloudError(true);return;}
       cloudDocs.push(...(data||[]).map(row=>({id:row.document_number,customer:row.customer_name,type:row.document_type as DocType,total:Number(row.total),paid:Number(row.paid),status:row.status as Status,date:row.issue_date,snapshot:row.snapshot,deletedAt:row.deleted_at})));
       if(!data||data.length<500)break;
     }
@@ -279,7 +290,7 @@ export default function BillingApp() {
   }, []);
 
   useEffect(() => {
-    setCloudReady(false);if(user)void loadCloudDocuments(user);else{setDocs([]);setDeletedDocs([]);}
+    setCloudReady(false);if(user)void loadCloudDocuments(user).catch(()=>{setCloudError(true);setCloudReady(false);});else{setDocs([]);setDeletedDocs([]);setCloudError(false);}
   }, [user?.id]);
   const updateItem = (id: number, field: keyof Item, value: string | number | boolean) => setItems(items.map(i => i.id === id ? { ...i, [field]: value } : i));
   const addItem = () => setItems([...items, { id: Date.now(), name: "New service", description: "", qty: 1, price: 0 }]);
@@ -603,22 +614,43 @@ export default function BillingApp() {
 
   return (
     <div className="app-shell">
+      <style>{`
+        @keyframes apex-view-in{from{opacity:.3}to{opacity:1}}
+        @keyframes apex-card-in{from{opacity:.35;transform:translateY(9px)}to{opacity:1;transform:translateY(0)}}
+        @keyframes apex-shimmer{from{background-position:180% 0}to{background-position:-80% 0}}
+        .apex-view:not(.apex-editor){animation:apex-view-in .22s ease-out}
+        .apex-view:not(.apex-editor) .stats>.stat,.apex-view:not(.apex-editor) .stats>button,.dashboard-page .grid-two>.panel,.dashboard-page .welcome{animation:apex-card-in .30s cubic-bezier(.2,.7,.2,1) both}
+        .apex-view .stats>:nth-child(2){animation-delay:35ms}.apex-view .stats>:nth-child(3){animation-delay:70ms}.apex-view .stats>:nth-child(4){animation-delay:105ms}.apex-view .stats>:nth-child(5){animation-delay:140ms}
+        .apex-view .dashboard-page .grid-two>.panel:nth-child(2){animation-delay:65ms}
+        .app-shell .sidebar nav button{transition:background-color .16s,color .16s,box-shadow .16s}
+        .app-shell button.primary,.app-shell button.secondary,.app-shell .quick button,.app-shell .quotation-summary{transition:background-color .16s,box-shadow .16s,transform .12s}
+        .app-shell button.primary:active:not(:disabled),.app-shell button.secondary:active:not(:disabled),.app-shell .quick button:active{transform:scale(.98)}
+        .app-shell button:focus-visible{outline:2px solid #0878df;outline-offset:3px}
+        .apex-view [role="progressbar"]>div,.apex-view .cs-bar>div{transition:width .45s cubic-bezier(.2,.7,.2,1)}
+        .apex-loading{min-width:0;max-width:100%}.apex-loading small{display:block;color:var(--muted);margin-top:12px}
+        .apex-skeleton{display:block;border-radius:12px;background:#e8edf3;background-image:linear-gradient(100deg,#e8edf3 25%,#f6f8fb 49%,#e8edf3 75%);background-size:220% 100%;animation:apex-shimmer 1.35s ease-in-out infinite}
+        .apex-skeleton-heading{height:28px;width:min(62%,320px)}.apex-skeleton-card{height:108px}.apex-skeleton-panel{display:grid;gap:14px}.apex-skeleton-row{height:36px;width:100%}.apex-skeleton-row:nth-child(2n){width:85%}
+        @media(hover:hover) and (pointer:fine){.dashboard-page .stat{transition:box-shadow .18s,border-color .18s}.dashboard-page .stat:hover{box-shadow:0 8px 22px #17365912;border-color:#bcd8e8}}
+        @media(prefers-reduced-motion:reduce){.app-shell .apex-view,.app-shell .apex-view *,.app-shell .apex-skeleton,.app-shell .sidebar,.app-shell button{animation:none!important;transition:none!important}.app-shell button:active{transform:none!important}}
+      `}</style>
       {toast && <div className="toast"><Check size={18}/>{toast}</div>}
       <aside className={`sidebar ${mobileMenu ? "open" : ""}`}>
         <div className="brand"><img src="/logo.webp" alt="Harsh Apex"/><div><strong>HARSH APEX</strong><span>BILLING STUDIO</span></div><button className="close-mobile" onClick={() => setMobileMenu(false)}><X/></button></div>
-        <nav>{nav.map(([id, label, Icon]) => <button key={id} className={active === id ? "active" : ""} onClick={() => { setActive(id); setMobileMenu(false); }}><Icon size={19}/><span>{label}</span></button>)}</nav>
+        <nav>{nav.map(([id, label, Icon]) => <button key={id} aria-current={active===id?"page":undefined} className={active === id ? "active" : ""} onClick={() => { setActive(id); setMobileMenu(false); }}><Icon size={19}/><span>{label}</span></button>)}</nav>
         <div className="sidebar-card"><div className="pulse-dot"/><strong>All systems ready</strong><span>Local auto-save enabled</span></div>
         <div className="sidebar-user"><div className="avatar">CH</div><div><strong>{user.email?.split("@")[0] || "Administrator"}</strong><span>Cloud connected</span></div><button onClick={()=>supabase.auth.signOut()}>Sign out</button></div>
       </aside>
       <main>
         <header className="topbar"><button className="menu" onClick={() => setMobileMenu(true)}><Menu/></button><div><h1>{active === "create" ? "Document Studio" : active[0].toUpperCase() + active.slice(1)}</h1><p>Harsh Apex Digital Solutions</p></div><button className="primary" onClick={newDocument}><Plus size={18}/>New Document</button></header>
 
-        {active === "dashboard" && <section className="page dashboard-page">
+        <div key={active} className={"apex-view"+(active==="create"?" apex-editor":"")}>
+        {active === "dashboard" && !cloudReady && (cloudError?<section className="page"><div className="panel" role="alert"><h3>Could not load dashboard</h3><p>Your saved data has not been changed. Retry to load current financial totals.</p><button className="primary" onClick={()=>void loadCloudDocuments(user).catch(()=>setCloudError(true))}>Retry connection</button></div></section>:<ModuleSkeleton/>)}
+        {active === "dashboard" && cloudReady && <section className="page dashboard-page">
           <div className="welcome"><div><span className="eyebrow">BUSINESS OVERVIEW</span><h2>Good day, Chamilka.</h2><p>All-time confirmed document totals. Open quotations and standalone receipts are excluded from these totals; see Reports for separate breakdowns.</p></div><button onClick={newDocument}><FilePlus2/>Create document</button></div>
           <div className="stats">
-            <Stat icon={CircleDollarSign} label="Project value" value={`LKR ${money(financialTotals(docs).total)}`} hint="All time · confirmed documents" tone="blue"/>
-            <Stat icon={WalletCards} label="Payments received" value={`LKR ${money(financialTotals(docs).received)}`} hint="All time · confirmed documents" tone="green"/>
-            <Stat icon={Clock3} label="Outstanding" value={`LKR ${money(financialTotals(docs).due)}`} hint="All time · pending collection" tone="amber"/>
+            <Stat icon={CircleDollarSign} label="Project value" value={`LKR ${money(dashboardTotals.total)}`} hint="All time · confirmed documents" tone="blue"/>
+            <Stat icon={WalletCards} label="Payments received" value={`LKR ${money(dashboardTotals.received)}`} hint="All time · confirmed documents" tone="green"/>
+            <Stat icon={Clock3} label="Outstanding" value={`LKR ${money(dashboardTotals.due)}`} hint="All time · pending collection" tone="amber"/>
             <Stat icon={FileText} label="Documents" value={String(docs.length)} hint="Invoices & quotations" tone="purple"/>
             <Stat icon={UsersRound} label="Customers" value={String(customers.length)} hint="Saved contacts" tone="cyan"/>
           </div>
@@ -664,6 +696,7 @@ export default function BillingApp() {
         {active === "knowledge" && <KnowledgeBase user={user}/>}
         {active === "sms" && <SMSSettings/>}
         {active === "settings" && <section className="page settings-page"><div className="panel settings-panel"><PanelTitle title="Business settings" sub="Default company information securely synced to every device"/><div className="settings-grid"><Field label="Business name"><input value={businessName} onChange={e=>setBusinessName(e.target.value)}/></Field><Field label="Website"><input value={businessWebsite} onChange={e=>setBusinessWebsite(e.target.value)}/></Field><Field label="Phone"><input value={businessPhone} onChange={e=>setBusinessPhone(e.target.value)}/></Field><Field label="Email"><input type="email" value={businessEmail} onChange={e=>setBusinessEmail(e.target.value)}/></Field></div><button className="primary" onClick={saveBusinessSettings}>Save settings to cloud</button></div><AccountSecurity notify={notify}/></section>}
+        </div>
       </main>
     </div>
   );
