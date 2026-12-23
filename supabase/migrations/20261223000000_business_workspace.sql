@@ -43,14 +43,14 @@ grant select,update(status) on public.apex_customer_requests to authenticated;
 create policy request_owner_select on public.apex_customer_requests for select to authenticated using ((select auth.uid())=user_id);
 create policy request_owner_update on public.apex_customer_requests for update to authenticated using ((select auth.uid())=user_id) with check ((select auth.uid())=user_id);
 grant all on public.apex_customer_portals,public.apex_customer_requests to service_role;
-create function public.apex_limit_portal_request() returns trigger language plpgsql security invoker set search_path='' as $
+create function public.apex_limit_portal_request() returns trigger language plpgsql security invoker set search_path='' as $portal$
 declare p record;
 begin
  select user_id,document_number,expires_at,revoked_at into p from public.apex_customer_portals where id=new.portal_id for update;
  if not found or p.revoked_at is not null or p.expires_at<=now() or p.user_id<>new.user_id or p.document_number<>new.document_number then raise exception 'Invalid portal'; end if;
  if (select count(*) from public.apex_customer_requests where portal_id=new.portal_id)>=20 then raise exception 'Request limit reached'; end if;
  return new;
-end $;
+end $portal$;
 revoke all on function public.apex_limit_portal_request() from public,anon,authenticated;
 create trigger apex_portal_request_limit before insert on public.apex_customer_requests for each row execute function public.apex_limit_portal_request();
 commit;
