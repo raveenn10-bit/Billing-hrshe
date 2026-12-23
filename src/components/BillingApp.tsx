@@ -24,6 +24,7 @@ const AIAgentModule=dynamic(()=>import("@/components/AIAgentModule"),{ssr:false,
 const ConversationAnalysis=dynamic(()=>import("@/components/ConversationAnalysis"),{ssr:false,loading:ModuleSkeleton});
 const KnowledgeBase=dynamic(()=>import("@/components/KnowledgeBase"),{ssr:false,loading:ModuleSkeleton});
 const SMSSettings=dynamic(()=>import("@/components/SMSSettings"),{ssr:false,loading:ModuleSkeleton});
+const BusinessWorkspace=dynamic(()=>import("@/components/BusinessWorkspace"),{ssr:false,loading:ModuleSkeleton});
 
 type DocType = "Quotation" | "Advance Payment Invoice" | "Full Payment Invoice" | "Payment Receipt";
 type Status = "Pending" | "Partially Paid" | "Paid" | "Unpaid" | "Overdue";
@@ -612,7 +613,7 @@ export default function BillingApp() {
 
   const nav = [
     ["dashboard", "Dashboard", LayoutDashboard], ["create", "Create Document", FilePlus2], ["reports", "Reports", BarChart3],
-    ["documents", "Documents", ReceiptText], ["quotations", "Quotations", FileText], ["backup", "Backup & Restore", Trash2], ["customers", "Customers", UsersRound], ["sms", "SMS Gateway", MessageSquareText], ["leads", "WhatsApp Leads", UsersRound], ["analysis", "Conversation Analysis", MessagesSquare], ["knowledge", "Knowledge Base", BookOpen], ["ai-agent", "AI Control Center", Bot], ["projects","Projects",FolderKanban],["renewals","Renewals",CalendarClock],["payments","Payment history",WalletCards],["notifications","Notifications",Bell],["business-ai","Business assistant",Bot],["settings", "Settings", Settings]
+    ["documents", "Documents", ReceiptText], ["quotations", "Quotations", FileText], ["backup", "Backup & Restore", Trash2], ["customers", "Customers", UsersRound], ["customer-360","Customer 360",UsersRound],["project-board","Project board",FolderKanban],["client-portals","Client portal",FileText],["business-os","Work planner",CalendarClock], ["sms", "SMS Gateway", MessageSquareText], ["leads", "WhatsApp Leads", UsersRound], ["analysis", "Conversation Analysis", MessagesSquare], ["knowledge", "Knowledge Base", BookOpen], ["ai-agent", "AI Control Center", Bot], ["projects","Projects",FolderKanban],["renewals","Renewals",CalendarClock],["payments","Payment history",WalletCards],["notifications","Notifications",Bell],["business-ai","Business assistant",Bot],["settings", "Settings", Settings]
   ] as const;
 
   if (!authReady) return <div className="auth-loading"><div className="auth-spinner"/><p>Connecting securely...</p></div>;
@@ -690,13 +691,14 @@ export default function BillingApp() {
         {active === "dashboard" && !cloudReady && (cloudError?<section className="page"><div className="panel" role="alert"><h3>Could not load dashboard</h3><p>Your saved data has not been changed. Retry to load current financial totals.</p><button className="primary" onClick={()=>void loadCloudDocuments(user).catch(()=>setCloudError(true))}>Retry connection</button></div></section>:<ModuleSkeleton/>)}
         {active === "dashboard" && cloudReady && <section className="page dashboard-page">
           <div className="welcome"><div><span className="eyebrow">BUSINESS OVERVIEW</span><h2>Good day, Chamilka.</h2><p>All-time confirmed document totals. Open quotations and standalone receipts are excluded from these totals; see Reports for separate breakdowns.</p></div><button onClick={newDocument}><FilePlus2/>Create document</button></div>
-          <div className="stats">
+          <details className="panel" style={{marginBottom:12}}><summary style={{cursor:"pointer",fontWeight:600,padding:"5px 0"}}>All-time confirmed totals</summary><div className="stats">
             <Stat icon={CircleDollarSign} label="Project value" value={`LKR ${money(dashboardTotals.total)}`} hint="All time · confirmed documents" tone="blue"/>
             <Stat icon={WalletCards} label="Payments received" value={`LKR ${money(dashboardTotals.received)}`} hint="All time · confirmed documents" tone="green"/>
             <Stat icon={Clock3} label="Outstanding" value={`LKR ${money(dashboardTotals.due)}`} hint="All time · pending collection" tone="amber"/>
             <Stat icon={FileText} label="Documents" value={String(docs.length)} hint="Invoices & quotations" tone="purple"/>
             <Stat icon={UsersRound} label="Customers" value={String(customers.length)} hint="Saved contacts" tone="cyan"/>
-          </div>
+          </div></details>
+          <BusinessWorkspace mode="dashboard" userId={user.id} docs={docs} customers={customers} navigate={setActive} onOpenDocument={id=>{const d=docs.find(x=>x.id===id);if(d)editDocument(d)}} onShare={id=>{const d=docs.find(x=>x.id===id);if(d)void shareQuotationWhatsApp(d)}} onDownload={id=>{const d=docs.find(x=>x.id===id);if(d)void downloadSavedDocument(d)}}/>
           <FinancialTrend userId={user.id} docs={docs}/>
           <div className="grid-two"><div className="panel"><PanelTitle title="Recent documents" sub="Your latest billing activity"/><DocumentTable docs={docs.slice(0,5)} onSave={updateSavedDocument} onEdit={editDocument} onDelete={deleteDocument} onWhatsApp={shareQuotationWhatsApp} onDownload={downloadSavedDocument} onSms={sendSavedDocumentSms}/></div><div className="panel quick"><PanelTitle title="Quick actions" sub="Start your most common tasks"/><button onClick={()=>{newDocument();setType("Quotation")}}><span><FileText/></span><div><strong>New quotation</strong><small>Prepare a project estimate</small></div></button><button onClick={()=>{newDocument();setType("Advance Payment Invoice")}}><span><ReceiptText/></span><div><strong>Advance invoice</strong><small>Request an upfront payment</small></div></button><button onClick={()=>setActive("customers")}><span><UserRound/></span><div><strong>Add customer</strong><small>Save new client details</small></div></button></div></div>
         </section>}
@@ -739,6 +741,7 @@ export default function BillingApp() {
           setActive("create"); notify("AI quotation loaded – review, then approve"); }}/>}
         {active === "knowledge" && <KnowledgeBase user={user}/>}
         {active === "sms" && <SMSSettings/>}
+        {["customer-360","project-board","client-portals","business-os"].includes(active)&&<BusinessWorkspace key={active+user.id} mode={active} userId={user.id} docs={docs} customers={customers} navigate={setActive} onOpenDocument={id=>{const d=docs.find(x=>x.id===id);if(d)editDocument(d)}} onShare={id=>{const d=docs.find(x=>x.id===id);if(d)void shareQuotationWhatsApp(d)}} onDownload={id=>{const d=docs.find(x=>x.id===id);if(d)void downloadSavedDocument(d)}}/>}
         {["projects","renewals","payments","notifications","business-ai"].includes(active)&&<BusinessHub key={active+user.id} mode={active} userId={user.id} docs={docs} customers={customers} cloudReady={cloudReady} refreshDocuments={()=>loadCloudDocuments(user)} navigate={setActive}/>}
         {active === "backup"&&<BusinessHub key={"backup"+user.id} mode="backup" userId={user.id} docs={docs} customers={customers} cloudReady={cloudReady} refreshDocuments={()=>loadCloudDocuments(user)} navigate={setActive}/>}
         {active === "settings" && <section className="page settings-page"><div className="panel settings-panel"><PanelTitle title="Business settings" sub="Default company information securely synced to every device"/><div className="settings-grid"><Field label="Business name"><input value={businessName} onChange={e=>setBusinessName(e.target.value)}/></Field><Field label="Website"><input value={businessWebsite} onChange={e=>setBusinessWebsite(e.target.value)}/></Field><Field label="Phone"><input value={businessPhone} onChange={e=>setBusinessPhone(e.target.value)}/></Field><Field label="Email"><input type="email" value={businessEmail} onChange={e=>setBusinessEmail(e.target.value)}/></Field></div><button className="primary" onClick={saveBusinessSettings}>Save settings to cloud</button></div><AccountSecurity notify={notify}/></section>}
